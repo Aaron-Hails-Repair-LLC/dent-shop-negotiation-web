@@ -159,7 +159,7 @@ async function submit() {
 
         <p class="alt muted">
           New here? <a :href="signupHref" @click="trackSignUpClick('login')">Create your shop</a>
-          <span class="faint">· $1,999/yr, shop system included</span>
+          <span class="faint">· $2,999/yr, shop system included</span>
         </p>
         <p class="cross muted">Already inside the shop system? Click "DSM Negotiator" in its top bar, no password needed.</p>
         <p class="needhelp muted">
