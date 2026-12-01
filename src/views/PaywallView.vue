@@ -58,10 +58,18 @@ const trialEnds = computed(() => {
   const iso = ent.entitlement?.trialEndsAt
   return trialing.value && iso ? fmtDate(iso) : null
 })
+// A demo-call price on offer (owner 2026-12-01): the API sells at it until it ends, so the page
+// shows the price the owner will actually pay.
+const callOffer = computed(() => ent.state?.callOffer ?? null)
+const price = computed(() => (callOffer.value ? `$${callOffer.value.dollars.toLocaleString('en-US')}` : '$3,000'))
+/** "$250" at the list price, "$167" at a $2,000 call price — a year's price over 12, whole dollars. */
+const perMonth = computed(() => `$${Math.round((callOffer.value?.dollars ?? 3000) / 12).toLocaleString('en-US')}`)
+const callUntil = computed(() =>
+  callOffer.value ? new Date(callOffer.value.expiresAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '')
 const headline = computed(() =>
   paying.value
     ? `Your ${planLabel.value} runs the shop. This is the tier above it.`
-    : 'DSM Negotiator is $3,000 a year and includes the Annual shop plan.',
+    : `DSM Negotiator is ${price.value} a year and includes the Annual shop plan.`,
 )
 const renews = computed(() => {
   const iso = ent.entitlement?.currentPeriodEnd
@@ -120,7 +128,7 @@ const chargeLine = computed(() => {
   const c = pendingCharge.value
   if (!c) return ''
   const amount = chargeAmount.value
-  if (!amount) return c.message
+  if (!amount || c.callPriceDollars) return c.message
   return c.trialEndsNow
     ? `Your free trial ends now and your card will be charged ${amount} today.`
     : `Your card will be charged ${amount} today.`
@@ -139,8 +147,9 @@ function returnUrl() {
 async function upgrade(confirmCharge = false) {
   busy.value = true
   error.value = null
+  const shown = confirmCharge ? pendingCharge.value?.amountCents ?? null : null
   try {
-    const r = await startCheckout(shopId(), 'ai', returnUrl(), confirmCharge)
+    const r = await startCheckout(shopId(), 'ai', returnUrl(), confirmCharge, shown)
     if (r.url) {
       // Stripe refuses to be framed: inside the shop system's car page it opens a new tab.
       leaveTo(r.url)
@@ -154,9 +163,12 @@ async function upgrade(confirmCharge = false) {
     else error.value = 'Could not start the upgrade. Try again in a moment.'
     busy.value = false
   } catch (e) {
-    if (!confirmCharge && e instanceof ApiError && e.status === 409 && e.code === CHARGE_CONFIRMATION_REQUIRED) {
-      // Nothing was charged: ask first, in plain words, with the amount.
-      pendingCharge.value = readChargeConfirmation(e.message, e.body)
+    const charge = e instanceof ApiError && e.status === 409 && e.code === CHARGE_CONFIRMATION_REQUIRED
+      ? readChargeConfirmation(e.message, e.body) : null
+    // Nothing was charged: ask first, in plain words, with the amount — and again if the amount
+    // changed after the owner confirmed (never charged without them seeing the new figure).
+    if (charge && (!confirmCharge || charge.amountCents !== shown)) {
+      pendingCharge.value = charge
     } else {
       error.value = e instanceof ApiError ? e.message : 'Could not start the upgrade. Try again in a moment.'
     }
@@ -404,12 +416,15 @@ onMounted(async () => {
 
         <template v-if="auth.isOwner">
           <div class="price">
-            <span class="mono price-num">$3,000</span>
+            <span class="mono price-num">{{ price }}</span>
             <span class="muted">/ year</span>
             <span class="pill pill-green">Everything in Annual included</span>
           </div>
+          <p v-if="callOffer" class="muted price-note">
+            Your call price, locked in for life, if you sign up by {{ callUntil }} today (list price $3,000).
+          </p>
           <p class="muted price-note">
-            {{ paying && !trialing ? `Your ${planLabel} folds in, prorated to the day. ` : '' }}About $250 a month. One recovered supplement covers the year.
+            {{ paying && !trialing ? `Your ${planLabel} folds in, prorated to the day. ` : '' }}About {{ perMonth }} a month. One recovered supplement covers the year.
           </p>
 
           <!-- Back from Stripe -->
@@ -427,7 +442,8 @@ onMounted(async () => {
             <h2 id="pw-charge-title">Charge your card now?</h2>
             <p id="pw-charge-line" class="charge-line">{{ chargeLine }}</p>
             <p class="muted fine">
-              DSM Negotiator has no trial and bills yearly from today<template v-if="pendingCharge.trialEndsNow">;
+              <template v-if="pendingCharge.callPriceDollars">Your call price of ${{ pendingCharge.callPriceDollars.toLocaleString('en-US') }} a year is locked in for life</template>
+              <template v-else>DSM Negotiator has no trial and bills yearly from today</template><template v-if="pendingCharge.trialEndsNow">;
               your {{ planLabel }} trial ends with it</template>. Cancel anytime.
             </p>
             <div class="ctas">
@@ -442,7 +458,7 @@ onMounted(async () => {
           <div v-else class="ctas">
             <button class="btn btn-primary btn-lg" type="button" :disabled="busy || activating" @click="upgrade()">
               <span v-if="busy" class="spinner"></span>
-              Add DSM Negotiator · $3,000/yr <ArrowRight :size="16" />
+              Add DSM Negotiator · {{ price }}/yr <ArrowRight :size="16" />
             </button>
             <a class="btn btn-lg" :href="CRM_URL" @click.prevent="goToCrm('/')">Back to the shop system</a>
           </div>
