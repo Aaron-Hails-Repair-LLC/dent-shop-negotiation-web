@@ -1,18 +1,54 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Check, Copy, RefreshCw } from 'lucide-vue-next'
+import { Check, Copy, Mail, RefreshCw } from 'lucide-vue-next'
 import type { GeneratedDoc, GeneratedDocs } from '@/api/types'
+import { emailLetterToCustomer } from '@/api/negotiation'
+import { useAuthStore } from '@/stores/auth'
+import { useCaseReadOnly } from '@/utils/readOnly'
+import { customerLetterOrder } from '@/utils/customerLetters'
 import { copyLetter, letterToHtml, letterToPlainText } from '@/utils/letterMarkdown'
 import { findBlanks } from '@/utils/placeholders'
 import BlanksNotice from '@/components/BlanksNotice.vue'
 
-const props = defineProps<{ docs: GeneratedDocs | null; loading: boolean; error: string | null }>()
+const props = defineProps<{
+  docs: GeneratedDocs | null
+  loading: boolean
+  error: string | null
+  /** the case — needed to email a customer letter (no case id = no Email button) */
+  caseId?: string
+}>()
 const emit = defineEmits<{ reload: [] }>()
 
 const shopDocs = computed(() => props.docs?.documents.filter((d) => d.voice === 'Shop') ?? [])
-const customerDocs = computed(
-  () => props.docs?.documents.filter((d) => d.voice === 'Customer') ?? [],
+/* The formal directive & notice of representation leads the column (owner 2026-12-01); the API
+   sends it first too, this keeps the order with an older API. */
+const customerDocs = computed(() =>
+  customerLetterOrder(props.docs?.documents.filter((d) => d.voice === 'Customer') ?? []),
 )
+
+/* "Email to customer": the API emails the letter to the case's customer with the subject and the
+   letter in one box to copy into their own email (or their own AI). Two steps, so a stray click
+   never emails a customer. */
+const auth = useAuthStore()
+const readOnly = useCaseReadOnly()
+const confirming = ref<string | null>(null)
+const sending = ref<string | null>(null)
+const sent = ref<Record<string, string>>({})
+const sendError = ref<Record<string, string>>({})
+async function emailCustomer(d: GeneratedDoc) {
+  if (!props.caseId || !auth.shopId || sending.value) return
+  sending.value = d.key
+  sendError.value = { ...sendError.value, [d.key]: '' }
+  try {
+    const r = await emailLetterToCustomer(auth.shopId, props.caseId, d.key)
+    sent.value = { ...sent.value, [d.key]: r.to }
+    confirming.value = null
+  } catch (e) {
+    sendError.value = { ...sendError.value, [d.key]: (e as Error).message }
+  } finally {
+    sending.value = null
+  }
+}
 /** Blanks left in a letter from an older API (current letters have none — the API lists
  *  what they were written around as `missing` instead) — listed once, above. */
 const blanks = computed(() =>
@@ -105,7 +141,34 @@ async function copyDoc(d: GeneratedDoc, withSubject: boolean) {
               <Check v-if="copied === d.key + ':full'" :size="13" /><Copy v-else :size="13" />
               With subject
             </button>
+            <button
+              v-if="caseId && !readOnly && confirming !== d.key"
+              class="btn btn-sm email-cust"
+              type="button"
+              @click="confirming = d.key"
+            >
+              <Mail :size="13" /> Email to customer
+            </button>
           </div>
+          <div v-if="confirming === d.key" class="confirm" role="group" :aria-label="`Email ${d.title} to the customer`">
+            <p>
+              Email this letter to the customer? They get it with the subject and the letter in one box to copy
+              into their own email to the adjuster (or into their own AI). Replies come to your shop.
+            </p>
+            <div class="confirm-actions">
+              <button class="btn btn-primary btn-sm" type="button" :disabled="sending === d.key" @click="emailCustomer(d)">
+                <span v-if="sending === d.key" class="spinner"></span>
+                {{ sending === d.key ? 'Sending…' : 'Send to customer' }}
+              </button>
+              <button class="btn btn-ghost btn-sm" type="button" :disabled="sending === d.key" @click="confirming = null">
+                Cancel
+              </button>
+            </div>
+          </div>
+          <p v-if="sent[d.key]" class="sent-note" role="status">
+            <Check :size="13" /> Sent to {{ sent[d.key] }}.
+          </p>
+          <p v-if="sendError[d.key]" class="error-text send-error" role="alert">{{ sendError[d.key] }}</p>
         </article>
       </div>
     </div>
@@ -113,6 +176,34 @@ async function copyDoc(d: GeneratedDoc, withSubject: boolean) {
 </template>
 
 <style scoped>
+.confirm {
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  padding: 10px 12px;
+}
+.confirm p {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.confirm-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sent-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--text);
+}
+.send-error {
+  margin: 8px 0 0;
+}
 .letters-blanks {
   grid-column: 1 / -1;
 }

@@ -16,6 +16,7 @@ import LetterColumns from '@/components/LetterColumns.vue'
 import TimelinePanel from '@/components/TimelinePanel.vue'
 import DraftPanel from '@/components/DraftPanel.vue'
 import AskAiPanel from '@/components/AskAiPanel.vue'
+import DtpLink from '@/components/DtpLink.vue'
 import { startWorkspaceTour, workspaceTourSeen } from '@/tour'
 import { setTitle } from '@/router'
 
@@ -278,6 +279,7 @@ watch(
         <div class="casehead-left">
           <RouterLink to="/" class="crumb"><ArrowLeft :size="13" /> Cases</RouterLink>
           <h1>{{ detail.case.title }}</h1>
+          <DtpLink :claim-id="detail.claimId" :customer-name="detail.case.customerName ?? detail.case.title" />
           <div class="chips">
             <label v-if="canManage" class="status-select" title="Case status">
               <span class="sr-only">Case status</span>
@@ -377,7 +379,7 @@ watch(
               :refresh-error="docsError"
               @refresh="refresh"
             />
-            <LetterColumns :docs="docs" :loading="docsLoading" :error="docsError" @reload="loadDocs()" />
+            <LetterColumns :docs="docs" :loading="docsLoading" :error="docsError" :case-id="props.id" @reload="loadDocs()" />
           </div>
         </div>
       </section>

@@ -72,13 +72,16 @@ describe('DraftFeedback', () => {
     expect(button(w).attributes('disabled')).toBeUndefined()
   })
 
-  it('stops at the 2,000 characters the server takes and counts down near the end', async () => {
+  it('never cuts a long paste, counts down near the 20,000 limit and waits when over it', async () => {
     const w = mountBox()
-    expect(w.find('textarea').attributes('maxlength')).toBe('2000')
-    await w.find('textarea').setValue('x'.repeat(1700))
+    expect(w.find('textarea').attributes('maxlength')).toBeUndefined()
+    await w.find('textarea').setValue('x'.repeat(19000))
     expect(w.find('.df-left').exists()).toBe(false)
-    await w.find('textarea').setValue('x'.repeat(1850))
+    await w.find('textarea').setValue('x'.repeat(19850))
     expect(w.find('.df-left').text()).toBe('150 characters left.')
+    await w.find('textarea').setValue('x'.repeat(20010))
+    expect(w.find('.df-left').text()).toContain('10 characters over the 20,000 limit')
+    expect(button(w).attributes('disabled')).toBeDefined()
   })
 
   it('ties its label and hint to its own box, so two drafts on a page do not clash', () => {
