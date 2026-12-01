@@ -248,6 +248,10 @@ tours, `@sentry/vue` (lazy). `@/` aliases `src/`. No markdown or UI library.
    live case, so a case whose car got a new case while it was deleted comes back unlinked; the list
    then says so in a live region ("Restored. Its car already has another case, so this one is no
    longer linked to that car." — `restoredNote` in `utils/caseBody`).
+   **Demo-call price** (owner 2026-12-01): an open offer (`callOffer` on the billing GET) shows on `/upgrade` as
+   the price, the per-month figure, the button and a "your call price, until …" line; the API applies it to the
+   same `billing/checkout` call, and a 409 carrying `callPriceDollars` shows the API's own sentence (a paid plan
+   pays the call price less its credit). No price lives here but the $3,000 list price.
 7. **Fair-use caps** — 429 `ai_cap_daily` / `ai_cap_monthly` sets `aiCapNotice` (banner with reset
    time). The daily reset (`resetsAt`, midnight UTC) is always shown as a clock time in the viewer's
    zone (`dailyResetLabel`: "7:00 PM your time", "tomorrow at …"), never "midnight UTC" — the banner

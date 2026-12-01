@@ -91,6 +91,7 @@ describe('PaywallView — buying the AI plan', () => {
       'ai',
       `${window.location.origin}/upgrade?redirect=${encodeURIComponent('/cases/7')}`,
       false,
+      null,
     )
     expect(billing.startCheckout).toHaveBeenCalledTimes(1)
     expect(href).toHaveBeenCalledWith('https://checkout.stripe.test/c/1')
@@ -128,8 +129,51 @@ describe('PaywallView — buying the AI plan', () => {
 
     await wrapper.findAll('button').find((b) => b.text().startsWith('Yes, charge'))!.trigger('click')
     await flushPromises()
-    expect(billing.startCheckout).toHaveBeenLastCalledWith('shop-1', 'ai', expect.any(String), true)
+    expect(billing.startCheckout).toHaveBeenLastCalledWith('shop-1', 'ai', expect.any(String), true, 300000)
     expect(href).toHaveBeenCalledWith('http://localhost:3000/upgrade?status=success')
+  })
+
+  it('a demo-call price on offer shows that price and the API’s own words for the charge', async () => {
+    const msg = 'DSM Negotiator at your call price of $2,000 a year: your card is charged $1,834.25 now — the new price less credit for the unused part of your current plan. Confirm to continue.'
+    billing.startCheckout
+      .mockRejectedValueOnce(new ApiError(409, msg, 'charge_confirmation_required', {
+        amountCents: 183425, currency: 'usd', trialEndsNow: false, callPriceDollars: 2000, prorated: true,
+      }))
+      .mockResolvedValueOnce({ url: 'http://localhost:3000/upgrade?status=success', action: 'switched', plan: 'ai', trialDays: null })
+    const { wrapper } = await mountPaywall({
+      ...compWithStripeCustomer,
+      hasLiveSubscription: true,
+      callOffer: { id: 'o1', dollars: 2000, expiresAt: '2026-12-07T20:00:00Z', route: 'change' },
+    })
+
+    expect(addButton(wrapper).text()).toContain('$2,000/yr')
+    expect(wrapper.text()).toContain('Your call price, locked in for life')
+    await addButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain(msg)
+    expect(wrapper.text()).toContain('Yes, charge $1,834.25 now')
+    await wrapper.findAll('button').find((b) => b.text().startsWith('Yes, charge'))!.trigger('click')
+    await flushPromises()
+    expect(billing.startCheckout).toHaveBeenLastCalledWith('shop-1', 'ai', expect.any(String), true, 183425)
+  })
+
+  it('sends the amount it showed, and asks again when the API says the charge changed', async () => {
+    billing.startCheckout
+      .mockRejectedValueOnce(new ApiError(409, 'x', 'charge_confirmation_required', { amountCents: 200000, currency: 'usd', trialEndsNow: true, callPriceDollars: 2000 }))
+      .mockRejectedValueOnce(new ApiError(409, 'Now $3,000', 'charge_confirmation_required', { amountCents: 300000, currency: 'usd', trialEndsNow: true }))
+    const { wrapper } = await mountPaywall({ ...compWithStripeCustomer, hasLiveSubscription: true })
+    await addButton(wrapper).trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().startsWith('Yes, charge'))!.trigger('click')
+    await flushPromises()
+    expect(billing.startCheckout).toHaveBeenLastCalledWith('shop-1', 'ai', expect.any(String), true, 200000)
+    expect(wrapper.text()).toContain('Yes, charge $3,000.00 now')
+    expect(href).not.toHaveBeenCalled()
+  })
+
+  it('with no offer the list price shows', async () => {
+    const { wrapper } = await mountPaywall(compWithStripeCustomer)
+    expect(addButton(wrapper).text()).toContain('$3,000/yr')
   })
 
   it('with no page to open, re-reads the plan and goes on to the page it was opening', async () => {

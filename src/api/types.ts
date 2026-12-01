@@ -371,6 +371,9 @@ export interface BillingState {
   hasLiveSubscription?: boolean
   /** The shop had DSM Negotiator cases: after the AI plan ends they stay readable. */
   hadAiPlan?: boolean
+  /** A demo-call price on offer (owner 2026-12-01): until `expiresAt` the API sells DSM
+   *  Negotiator to the owner at `dollars` a year, locked for life. Null / missing = none. */
+  callOffer?: { id: string; dollars: number; expiresAt: string; route: 'checkout' | 'change' } | null
 }
 
 export interface MemberSummary {
