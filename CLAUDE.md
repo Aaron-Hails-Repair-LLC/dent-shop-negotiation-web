@@ -74,6 +74,9 @@ tours, `@sentry/vue` (lazy). `@/` aliases `src/`. No markdown or UI library.
   uploads), `InvoiceCard` (Total Loss Invoice + PDF), `LetterColumns` (generated letters),
   `AskAiPanel` (the workspace's **Ask AI** tab), `AttachFiles` (pick or upload case files for the
   assistant to read; used by Ask AI and `DraftFeedback`),
+  `DtpLink` (under the case title: **Download DTP** = the linked car's newest `SignedDtp` file through the
+  CRM's own car-file endpoints; none → Upload signed DTP (to the car, `docType=SignedDtp`) / Print DTP to
+  sign (`…/documents/dtp.pdf`); no car → how to link one — owner 2026-12-01, insurers always ask for it),
   `BlanksNotice`, `NewCaseModal`, `CustomerPicker` (CRM customers), `ShopRatesModal` (sends only
   the boxes edited since it opened; untouched = null = keep),
   `HelpSupportModal` (Help & support), `DateField`,
@@ -174,7 +177,7 @@ tours, `@sentry/vue` (lazy). `@/` aliases `src/`. No markdown or UI library.
    **Feedback on a draft** (owner 2026-11-21: "after I read the letter I can tell it what it got
    wrong or didn't include"): every unsent draft on the timeline has a `DraftFeedback` box,
    "Something wrong or missing in this letter?". "Rewrite letter" calls
-   `streamRevise` (`POST …/messages/{id}/revise/stream`, `{ feedback }`, up to 2,000 characters):
+   `streamRevise` (`POST …/messages/{id}/revise/stream`, `{ feedback }`, up to 20,000 characters, never cut on paste):
    the assistant writes that same letter again with the owner's words applied, shown as it is
    written; the rewrite takes the draft's place (a new id) and carries "Rewritten from your
    feedback" with the API's `note` (what changed, and anything it could not do), kept only until
@@ -210,7 +213,11 @@ tours, `@sentry/vue` (lazy). `@/` aliases `src/`. No markdown or UI library.
    show "can't be read") or uploads a new one into the case's documents. The same control sits in
    `DraftFeedback`, and `streamRevise` sends `documentIds` only when files were picked. The API
    reads the files server-side as untrusted data; nothing in a file is remembered.
-5. **Documents** — `getGeneratedDocs` (invoice breakdown + ready-made letters + `missing`),
+5. **Documents** — the "Customer forwards" column puts the formal directive first (`utils/customerLetters`)
+   and each letter has **Email to customer** (two clicks; `emailLetterToCustomer` →
+   `POST …/cases/{id}/generated/{key}/email-customer`: the API composes and sends it with the subject
+   and letter in one box to copy; 400 `customer_no_email`) — owner 2026-12-01.
+   `getGeneratedDocs` (invoice breakdown + ready-made letters + `missing`),
    `downloadInvoicePdf`, case document upload/download/delete (`CaseSidebar` → Uploads).
    **The fact ledger has no UI of its own** (removed in fe3375f (2026-08-25, after the owner's
    2026-08-22 walkthrough)): facts read from insurer emails are fetched with `CaseDetail.facts`

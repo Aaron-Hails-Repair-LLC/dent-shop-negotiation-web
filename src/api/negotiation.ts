@@ -233,6 +233,18 @@ export function getGeneratedDocs(shopId: string, caseId: string): Promise<Genera
   return api.get<GeneratedDocs>(`${base(shopId)}/cases/${caseId}/generated`)
 }
 
+/** Email one of the case's "Customer forwards" letters to the customer (the API composes it from
+ *  the case; replies go to the shop). 400 `customer_no_email` when the customer has none. */
+export function emailLetterToCustomer(
+  shopId: string,
+  caseId: string,
+  key: string,
+): Promise<{ to: string; sentAt: string }> {
+  return api.post<{ to: string; sentAt: string }>(
+    `${base(shopId)}/cases/${caseId}/generated/${encodeURIComponent(key)}/email-customer`,
+  )
+}
+
 export async function downloadInvoicePdf(
   shopId: string,
   caseId: string,
@@ -244,7 +256,7 @@ export async function downloadInvoicePdf(
   saveBlob(blob, filename ?? (name ? `TL ${name}.pdf` : 'total-loss-invoice.pdf'))
 }
 
-function saveBlob(blob: Blob, fileName: string) {
+export function saveBlob(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -294,4 +306,67 @@ export async function downloadDocument(
 
 export function deleteDocument(shopId: string, caseId: string, documentId: string): Promise<void> {
   return api.del(`${base(shopId)}/cases/${caseId}/documents/${documentId}`)
+}
+
+/* ---------- the customer's Direction to Pay (DTP) ----------
+   The signed DTP lives on the linked CRM car as a file with docType `SignedDtp` (the car's
+   paperwork checklist reads the same thing: the newest copy is the car's). Insurers ask for it
+   on nearly every total loss, so the case header offers it. These are the CRM's own car-file
+   and document endpoints; the API decides who may read them. */
+
+/** One file on a CRM car (the API's `FileDto`, the fields used here). */
+export interface CarFile {
+  id: string
+  fileName: string
+  contentType: string
+  docType: string
+  createdAt: string
+}
+
+/** The car's signed DTP — the newest `SignedDtp` file — or null when none was uploaded. */
+export async function findSignedDtp(shopId: string, claimId: string): Promise<CarFile | null> {
+  const files = await api.get<CarFile[]>(`/api/shops/${shopId}/claims/${claimId}/files`)
+  return newestSignedDtp(files)
+}
+
+/** Pure: the newest `SignedDtp` among a car's files. */
+export function newestSignedDtp(files: CarFile[]): CarFile | null {
+  let best: CarFile | null = null
+  for (const f of files) {
+    if (f.docType !== 'SignedDtp') continue
+    if (!best || f.createdAt > best.createdAt) best = f
+  }
+  return best
+}
+
+/** "DTP Jane Doe.pdf" — the customer's name and the stored file's own extension. */
+export function dtpFileName(file: Pick<CarFile, 'fileName'>, customerName: string | null): string {
+  const ext = /\.[A-Za-z0-9]{1,5}$/.exec(file.fileName)?.[0] ?? ''
+  const name = customerName?.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim()
+  return name ? `DTP ${name}${ext}` : file.fileName
+}
+
+export async function downloadSignedDtp(
+  shopId: string,
+  claimId: string,
+  file: CarFile,
+  customerName: string | null,
+): Promise<void> {
+  const { blob } = await api.download(`/api/shops/${shopId}/claims/${claimId}/files/${file.id}`)
+  saveBlob(blob, dtpFileName(file, customerName))
+}
+
+/** Upload the customer's signed DTP to the car (filed with the car's intake paperwork). */
+export function uploadSignedDtp(shopId: string, claimId: string, file: File): Promise<CarFile> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('docType', 'SignedDtp')
+  return api.postForm<CarFile>(`/api/shops/${shopId}/claims/${claimId}/files`, form)
+}
+
+/** The blank DTP for the customer to sign, filled in from the car (the CRM's own PDF). */
+export async function downloadBlankDtp(shopId: string, claimId: string, customerName: string | null): Promise<void> {
+  const { blob, filename } = await api.download(`/api/shops/${shopId}/claims/${claimId}/documents/dtp.pdf`)
+  const name = customerName?.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim()
+  saveBlob(blob, filename ?? (name ? `DTP to sign ${name}.pdf` : 'direction-to-pay.pdf'))
 }

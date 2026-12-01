@@ -25,12 +25,15 @@ const emit = defineEmits<{ submit: [feedback: string, documentIds: string[]]; up
 /** Case documents the assistant reads with the feedback (owner 2026-11-26). */
 const files = ref<string[]>([])
 
-/** The API's limit (NegotiationService.MaxFeedbackLength). */
-const MAX = 2000
+/** The API's limit (NegotiationService.MaxFeedbackLength). Long pasted instructions fit
+ *  (owner 2026-12-01: 2,000 cut them off). No `maxlength` on the box: a paste is never cut —
+ *  past the limit the box says so and Rewrite waits. */
+const MAX = 20000
 const text = ref('')
 const box = ref<HTMLTextAreaElement | null>(null)
 const trimmed = computed(() => text.value.trim())
-const canSend = computed(() => !!trimmed.value && !props.busy && !props.blocked)
+const tooLong = computed(() => text.value.length > MAX)
+const canSend = computed(() => !!trimmed.value && !tooLong.value && !props.busy && !props.blocked)
 /** Only shown when it matters: near the limit. */
 const left = computed(() => MAX - text.value.length)
 
@@ -60,7 +63,6 @@ function send() {
       v-model="text"
       class="df-box"
       rows="3"
-      :maxlength="MAX"
       :disabled="busy"
       :aria-describedby="`df-hint-${id}`"
       placeholder="Tell the assistant in your own words, e.g. “The adjuster is Mike Torres, not Mark. You left out the $150 tow bill.”"
@@ -86,7 +88,10 @@ function send() {
         <template v-else>
           The assistant writes this letter again with your changes. The new one takes this draft's place.
         </template>
-        <span v-if="left <= 200" class="df-left"> {{ left }} characters left.</span>
+        <span v-if="tooLong" class="df-left">
+          {{ (-left).toLocaleString('en-US') }} characters over the {{ MAX.toLocaleString('en-US') }} limit. Shorten it to send.
+        </span>
+        <span v-else-if="left <= 500" class="df-left"> {{ left.toLocaleString('en-US') }} characters left.</span>
       </p>
       <button type="button" class="btn btn-sm df-send" :disabled="!canSend" @click="send">
         <span v-if="busy" class="spinner"></span>
@@ -120,8 +125,9 @@ function send() {
   display: block;
   width: 100%;
   margin-top: 8px;
-  resize: none;
-  overflow-y: hidden;
+  resize: vertical;
+  max-height: 60vh;
+  overflow-y: auto;
   font: inherit;
   font-size: 13.5px;
   line-height: 1.45;
