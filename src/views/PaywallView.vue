@@ -61,7 +61,7 @@ const trialEnds = computed(() => {
 const headline = computed(() =>
   paying.value
     ? `Your ${planLabel.value} runs the shop. This is the tier above it.`
-    : 'DSM Negotiator is $2,999 a year and includes the Annual shop plan.',
+    : 'DSM Negotiator is $3,000 a year and includes the Annual shop plan.',
 )
 const renews = computed(() => {
   const iso = ent.entitlement?.currentPeriodEnd
@@ -228,7 +228,7 @@ const note = computed(() => {
   const where = redirectTo.value !== '/' ? ` (${window.location.origin}${redirectTo.value})` : ''
   return (
     `${who} I tried to open DSM Negotiator${where} and our shop isn't on it yet — ` +
-    `it's $2,999/yr with everything in Annual included. ` +
+    `it's $3,000/yr with everything in Annual included. ` +
     `You can add it from Billing in Dent Shop Manager: ${CRM_URL}/billing`
   )
 })
@@ -323,11 +323,11 @@ onMounted(async () => {
         </div>
         <h1 id="pw-setup-title">Finish setting up DSM Negotiator</h1>
         <p v-if="auth.isOwner" class="lede muted">
-          Your account is ready. The last step is choosing DSM Negotiator: $2,999/yr, with the
+          Your account is ready. The last step is choosing DSM Negotiator: $3,000/yr, with the
           Annual shop plan included.
         </p>
         <p v-else class="lede muted">
-          Your shop's account is ready. The last step is choosing DSM Negotiator ($2,999/yr, with
+          Your shop's account is ready. The last step is choosing DSM Negotiator ($3,000/yr, with
           the Annual shop plan included), and only the shop owner can do that.
         </p>
 
@@ -397,14 +397,14 @@ onMounted(async () => {
           anything is billed.
         </p>
         <p v-else class="lede muted">
-          Only the shop owner can change the plan. DSM Negotiator is $2,999 a year with
+          Only the shop owner can change the plan. DSM Negotiator is $3,000 a year with
           everything in Annual included, and it unlocks for the whole team the moment they
           confirm.
         </p>
 
         <template v-if="auth.isOwner">
           <div class="price">
-            <span class="mono price-num">$2,999</span>
+            <span class="mono price-num">$3,000</span>
             <span class="muted">/ year</span>
             <span class="pill pill-green">Everything in Annual included</span>
           </div>
@@ -442,7 +442,7 @@ onMounted(async () => {
           <div v-else class="ctas">
             <button class="btn btn-primary btn-lg" type="button" :disabled="busy || activating" @click="upgrade()">
               <span v-if="busy" class="spinner"></span>
-              Add DSM Negotiator · $2,999/yr <ArrowRight :size="16" />
+              Add DSM Negotiator · $3,000/yr <ArrowRight :size="16" />
             </button>
             <a class="btn btn-lg" :href="CRM_URL" @click.prevent="goToCrm('/')">Back to the shop system</a>
           </div>

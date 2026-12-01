@@ -109,7 +109,7 @@ describe('PaywallView — buying the AI plan', () => {
     billing.startCheckout
       .mockRejectedValueOnce(
         new ApiError(409, 'This charges your card now.', 'charge_confirmation_required', {
-          amountCents: 299900,
+          amountCents: 300000,
           currency: 'usd',
           trialEndsNow: true,
         }),
@@ -124,7 +124,7 @@ describe('PaywallView — buying the AI plan', () => {
     await addButton(wrapper).trigger('click')
     await flushPromises()
     expect(href).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('Your free trial ends now and your card will be charged $2,999.00 today.')
+    expect(wrapper.text()).toContain('Your free trial ends now and your card will be charged $3,000.00 today.')
 
     await wrapper.findAll('button').find((b) => b.text().startsWith('Yes, charge'))!.trigger('click')
     await flushPromises()
