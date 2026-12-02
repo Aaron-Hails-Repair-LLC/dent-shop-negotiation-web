@@ -232,7 +232,10 @@ export interface DraftRequest {
   voice: DraftVoice
   customerAuthorized: boolean
   replyToMessageId?: string | null
+  /** the owner's notes for this letter (≤ 20,000 characters) */
   instructions?: string | null
+  /** case documents the assistant reads with the letter (at most 5) */
+  documentIds?: string[]
   /** answers to the pre-draft questions; a null/blank answer = skipped */
   answers?: DraftAnswer[]
 }

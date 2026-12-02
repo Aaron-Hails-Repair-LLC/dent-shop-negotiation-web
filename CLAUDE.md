@@ -168,6 +168,11 @@ tours, `@sentry/vue` (lazy). `@/` aliases `src/`. No markdown or UI library.
    (at most 3; `DraftQuestions` renders them, every one skippable), then `POST …/drafts` with the
    answers. 400/402/403/429 from the questions call is shown as the refusal; any other failure
    drafts without questions. No tone picker: the API picks the rung and returns it as a badge.
+   **Which letter comes first** (owner 2026-12-02): nothing is picked until the owner picks "Shop letter"
+   or "Customer letter" (step 1), and the button says "Write letter" (disabled) until then. Under it:
+   Replying to, **Notes for this letter** (sent as `instructions`, grows, never cut, 20,000 limit —
+   `utils/letterChoice`) and `AttachFiles` (≤ 5 case documents → `documentIds`, read by the API for
+   that letter only; cleared after the letter is written).
    Customer-voice drafts require the authorization checkbox; litigation cases cannot draft.
    The buttons name the letter ("Generate shop letter" / "Write the customer-voice letter"), and
    the letter is written from the panel's fields as they are when the answers go in — a voice

@@ -10,6 +10,8 @@ import { useCaseReadOnly } from '@/utils/readOnly'
 import { draftPreview } from '@/utils/draftPreview'
 import { everyCaseWishes, saidByOwner, savedForEveryCaseVersion } from '@/utils/savedForEveryCase'
 import DraftQuestions from '@/components/DraftQuestions.vue'
+import AttachFiles from '@/components/AttachFiles.vue'
+import { MAX_LETTER_NOTES, letterLabel, notesHint } from '@/utils/letterChoice'
 
 const props = defineProps<{ detail: CaseDetail }>()
 const emit = defineEmits<{
@@ -107,9 +109,25 @@ async function removeStanding(id: string) {
   focusSoon(() => standingSummary.value)
 }
 
-const voice = ref<DraftVoice>('Shop')
+/** Who the letter is from. Nothing is picked until the owner picks (owner 2026-12-02: "it's
+ *  confusing if we need to draft a customer letter or shop letter, that should be a selection
+ *  before you click write letter"). */
+const voice = ref<DraftVoice | null>(null)
 const customerAuthorized = ref(false)
+/** The owner's notes for this letter (sent as `instructions`). */
 const instructions = ref('')
+/** Case documents the assistant reads with this letter (owner 2026-12-02). */
+const files = ref<string[]>([])
+const notesBox = ref<HTMLTextAreaElement | null>(null)
+const notesTooLong = computed(() => instructions.value.length > MAX_LETTER_NOTES)
+const notesNote = computed(() => notesHint(instructions.value.length))
+/** The notes box grows with what is typed or pasted, up to 60% of the window, then scrolls. */
+function growNotes() {
+  const el = notesBox.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${el.scrollHeight + 2}px`
+}
 const replyToMessageId = ref('')
 
 const inboundMessages = computed(() =>
@@ -141,12 +159,14 @@ const error = ref<string | null>(null)
 const pending = ref<{ questions: DraftQuestion[]; request: DraftRequest } | null>(null)
 
 watch(voice, (v) => {
-  if (v === 'Shop') customerAuthorized.value = false
+  if (v !== 'Customer') customerAuthorized.value = false
 })
 
 const canSubmit = computed(() => {
   if (busy.value || isLitigation.value || readOnly.value) return false
+  if (voice.value === null) return false
   if (voice.value === 'Customer' && !customerAuthorized.value) return false
+  if (notesTooLong.value) return false
   return true
 })
 
@@ -159,18 +179,19 @@ const canSubmit = computed(() => {
  *  the letter is written in — the questions are about facts, not about who signs. */
 function currentRequest(): DraftRequest {
   return {
-    voice: voice.value,
+    voice: voice.value ?? 'Shop',
     customerAuthorized: customerAuthorized.value,
     replyToMessageId: replyToMessageId.value || null,
     instructions: instructions.value.trim() || null,
+    ...(files.value.length ? { documentIds: [...files.value] } : {}),
   }
 }
 
 /** What the buttons write: the voice is named on them so nobody drafts the wrong one. */
-const letterName = computed(() => (voice.value === 'Customer' ? 'customer-voice letter' : 'shop letter'))
+const letterName = computed(() => letterLabel(voice.value))
 
 async function generate() {
-  if (readOnly.value) return
+  if (readOnly.value || !canSubmit.value) return
   const request = currentRequest()
   busy.value = true
   step.value = 'checking'
@@ -210,6 +231,8 @@ async function write(request: DraftRequest, answers: DraftAnswer[]) {
       draftPreview.value += text
     })
     instructions.value = ''
+    files.value = []
+    void nextTick(growNotes)
     pending.value = null
     if (result.recommendsCounsel) emit('counsel')
     if (answers.some((a) => a.always)) void loadStanding()
@@ -305,26 +328,34 @@ function answer(answers: DraftAnswer[]) {
         >
       </div>
 
-      <!-- voice -->
-      <div class="group-label">Voice</div>
-      <div class="voice-options">
-        <label class="voice-option" :class="{ selected: voice === 'Shop' }">
-          <input v-model="voice" type="radio" name="voice" value="Shop" />
-          <span>Shop letter</span>
+      <!-- 1. who the letter is from: nothing picked until the owner picks -->
+      <fieldset class="voice-pick">
+        <legend class="group-label">1. Which letter?</legend>
+        <div class="voice-options">
+          <label class="voice-option" :class="{ selected: voice === 'Shop' }">
+            <input v-model="voice" type="radio" name="voice" value="Shop" />
+            <span class="vo-text">
+              <span class="vo-title">Shop letter</span>
+              <span class="vo-sub">From your shop to the adjuster</span>
+            </span>
+          </label>
+          <label class="voice-option" :class="{ selected: voice === 'Customer' }">
+            <input v-model="voice" type="radio" name="voice" value="Customer" />
+            <span class="vo-text">
+              <span class="vo-title">Customer letter</span>
+              <span class="vo-sub">For your customer to send in their own name</span>
+            </span>
+          </label>
+        </div>
+        <label v-if="voice === 'Customer'" class="authz">
+          <input v-model="customerAuthorized" type="checkbox" />
+          <span>The customer authorized a letter in their name <em>(required)</em></span>
         </label>
-        <label class="voice-option" :class="{ selected: voice === 'Customer' }">
-          <input v-model="voice" type="radio" name="voice" value="Customer" />
-          <span>Customer-voice letter</span>
-        </label>
-      </div>
-      <label v-if="voice === 'Customer'" class="authz">
-        <input v-model="customerAuthorized" type="checkbox" />
-        <span>The customer authorized a letter in their name <em>(required)</em></span>
-      </label>
+      </fieldset>
 
       <!-- reply to -->
       <label v-if="inboundMessages.length" class="field reply-to">
-        <span>Replying to (optional)</span>
+        <span>2. Replying to</span>
         <select v-model="replyToMessageId">
           <option value="">Latest context — no specific message</option>
           <option v-for="m in inboundMessages" :key="m.id" :value="m.id">
@@ -333,15 +364,35 @@ function answer(answers: DraftAnswer[]) {
         </select>
       </label>
 
-      <!-- instructions -->
-      <label class="field">
-        <span>Instructions (optional)</span>
+      <!-- notes + files for this letter (owner 2026-12-02) -->
+      <div class="field notes">
+        <label for="draft-notes">{{ inboundMessages.length ? '3.' : '2.' }} Notes for this letter (optional)</label>
         <textarea
+          id="draft-notes"
+          ref="notesBox"
           v-model="instructions"
           rows="3"
-          placeholder="Anything the draft must cover, e.g. 'Cite the 12 days of storage accruing since June 20.'"
+          aria-describedby="draft-notes-hint"
+          placeholder="Anything the letter must say or use, e.g. “Cite the 12 days of storage since June 20. The tow bill was $150.”"
+          @input="growNotes"
         />
-      </label>
+        <p
+          id="draft-notes-hint"
+          class="notes-hint"
+          :class="{ over: notesTooLong }"
+          :role="notesTooLong ? 'alert' : undefined"
+        >
+          {{ notesNote ?? 'Attach the insurer’s valuation, photos or receipts and the assistant reads them for this letter.' }}
+        </p>
+        <AttachFiles
+          id="draft-files"
+          v-model="files"
+          :documents="detail.documents"
+          :case-id="caseId"
+          :disabled="busy"
+          @uploaded="emit('refresh')"
+        />
+      </div>
 
       <p v-if="error" class="error-text">{{ error }}</p>
 
@@ -363,9 +414,12 @@ function answer(answers: DraftAnswer[]) {
               ? 'Checking what the letter needs…'
               : busy
                 ? 'Drafting…'
-                : `Generate ${letterName}`
+                : voice
+                  ? `Write ${letterName}`
+                  : 'Write letter'
           }}
         </button>
+        <p v-if="!voice && !busy" class="pick-first">Pick shop letter or customer letter first.</p>
       </template>
       <button v-if="pending && !busy" class="btn btn-ghost btn-sm cancel" @click="pending = null">
         Cancel
@@ -413,14 +467,24 @@ function answer(answers: DraftAnswer[]) {
   flex-shrink: 0;
   margin-top: 2px;
 }
+.voice-pick {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.voice-pick legend {
+  padding: 0;
+}
 .voice-options {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 .voice-option {
-  flex: 1;
+  flex: 1 1 150px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-sm);
@@ -450,8 +514,56 @@ function answer(answers: DraftAnswer[]) {
   color: var(--amber);
   font-style: normal;
 }
+.voice-option input {
+  margin-top: 3px;
+}
+.vo-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.vo-sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
 .reply-to {
   margin-top: 12px;
+}
+.notes {
+  margin-top: 12px;
+}
+.notes > label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.notes textarea {
+  width: 100%;
+  resize: vertical;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.notes-hint {
+  margin: 4px 0 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+.notes-hint.over {
+  color: var(--danger);
+}
+.pick-first {
+  margin: 6px 0 0;
+  font-size: 12px;
+  text-align: center;
+  color: var(--text-muted);
 }
 .field {
   margin-top: 4px;

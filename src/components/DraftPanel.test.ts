@@ -17,12 +17,12 @@ import { ApiError } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { everyCaseWishes, isSavedForEveryCase, savedForEveryCaseVersion } from '@/utils/savedForEveryCase'
 
-const detail = (state: string | null = 'TX', facts: Fact[] = []) =>
+const detail = (state: string | null = 'TX', facts: Fact[] = [], documents: object[] = []) =>
   ({
     case: { id: 'case-1', status: 'Open', state },
     messages: [],
     facts,
-    documents: [],
+    documents,
     hasPlaybook: state === 'TX',
     playbookPendingReview: false,
   }) as unknown as CaseDetail
@@ -31,10 +31,13 @@ const detail = (state: string | null = 'TX', facts: Fact[] = []) =>
  *  mounted would keep answering the shared "saved for every case" signal). */
 const mounted: { unmount: () => void }[] = []
 
-function mountPanel(state: string | null = 'TX', facts: Fact[] = []) {
+function mountPanel(state: string | null = 'TX', facts: Fact[] = [], documents: object[] = []) {
   setActivePinia(createPinia())
   useAuthStore().shopId = 'shop-1'
-  const w = mount(DraftPanel, { props: { detail: detail(state, facts) }, global: { stubs: { RouterLink: true } } })
+  const w = mount(DraftPanel, {
+    props: { detail: detail(state, facts, documents) },
+    global: { stubs: { RouterLink: true } },
+  })
   mounted.push(w)
   return w
 }
@@ -62,23 +65,70 @@ describe('DraftPanel', () => {
     mounted.splice(0).forEach((w) => w.unmount())
   })
 
-  it('names the letter it will write on the button', async () => {
+  it('asks which letter first, then names it on the button', async () => {
     const w = mountPanel()
-    expect(w.find('.generate').text()).toBe('Generate shop letter')
+    expect(w.find('.generate').text()).toBe('Write letter')
+    expect(w.find('.generate').attributes('disabled')).toBeDefined()
+    expect(w.find('.pick-first').text()).toBe('Pick shop letter or customer letter first.')
+    expect(w.findAll('input[name="voice"]').every((r) => !(r.element as HTMLInputElement).checked)).toBe(true)
+    await w.find('.generate').trigger('click')
+    expect(api.getDraftQuestions).not.toHaveBeenCalled()
+
+    await w.find('input[value="Shop"]').setValue(true)
+    expect(w.find('.generate').text()).toBe('Write shop letter')
+    expect(w.find('.generate').attributes('disabled')).toBeUndefined()
+    expect(w.find('.pick-first').exists()).toBe(false)
     await w.find('input[value="Customer"]').setValue(true)
-    expect(w.find('.generate').text()).toBe('Generate customer-voice letter')
+    expect(w.find('.generate').text()).toBe('Write customer letter')
+  })
+
+  it('sends the notes and the attached files with the letter, then clears them', async () => {
+    api.getDraftQuestions.mockResolvedValue([])
+    const w = mountPanel('TX', [], [{ id: 'doc-1', fileName: 'valuation.pdf', contentType: 'application/pdf' }])
+    await w.find('input[value="Shop"]').setValue(true)
+    await w.find('#draft-notes').setValue('The tow bill was $150.')
+    await w.find('.af-row button').trigger('click')
+    await w.find('.af-list input[type="checkbox"]').setValue(true)
+    await w.find('.generate').trigger('click')
+    await flushPromises()
+    expect(written()).toMatchObject({ voice: 'Shop', instructions: 'The tow bill was $150.', documentIds: ['doc-1'] })
+    expect((w.find('#draft-notes').element as HTMLTextAreaElement).value).toBe('')
+    expect(w.find('.af-chips').exists()).toBe(false)
+  })
+
+  it('sends no documentIds when no file is attached', async () => {
+    api.getDraftQuestions.mockResolvedValue([])
+    const w = mountPanel()
+    await w.find('input[value="Shop"]').setValue(true)
+    await w.find('.generate').trigger('click')
+    await flushPromises()
+    expect(written()).not.toHaveProperty('documentIds')
+  })
+
+  it('never cuts long notes, and blocks writing past the limit', async () => {
+    const w = mountPanel()
+    await w.find('input[value="Shop"]').setValue(true)
+    const box = w.find('#draft-notes')
+    expect(box.attributes('maxlength')).toBeUndefined()
+    await box.setValue('a'.repeat(20_001))
+    expect(w.find('.notes-hint').text()).toContain('1 character over the 20,000 limit')
+    expect(w.find('.generate').attributes('disabled')).toBeDefined()
+    await box.setValue('a'.repeat(19_900))
+    expect(w.find('.notes-hint').text()).toBe('100 characters left.')
+    expect(w.find('.generate').attributes('disabled')).toBeUndefined()
   })
 
   it('a voice switched while the questions are open is the voice the letter is written in', async () => {
     api.getDraftQuestions.mockResolvedValue([question])
     const w = mountPanel()
+    await w.find('input[value="Shop"]').setValue(true)
     await w.find('.generate').trigger('click')
     await flushPromises()
     expect(api.getDraftQuestions.mock.calls[0][2]).toMatchObject({ voice: 'Shop' })
 
     await w.find('input[value="Customer"]').setValue(true)
     const write = w.find('.dq-actions .btn-primary')
-    expect(write.text()).toBe('Skip and write the customer-voice letter')
+    expect(write.text()).toBe('Skip and write the customer letter')
     expect(write.attributes('disabled')).toBeDefined() // not authorized yet
 
     await w.find('.authz input').setValue(true)
