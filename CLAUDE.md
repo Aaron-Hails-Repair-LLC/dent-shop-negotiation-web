@@ -51,7 +51,9 @@ tours, `@sentry/vue` (lazy). `@/` aliases `src/`. No markdown or UI library.
 
 - `src/main.ts` — app bootstrap; reload-once on `vite:preloadError`; `watchForNewBuild`; lazy Sentry.
 - `src/App.vue` — top bar, theme toggle, help (?) menu (**Guide for this page** — the `negotiator` guide on
-  dentshopmanager.com/help at the part for the page, new tab; replay walkthrough; Help & support), 402
+  dentshopmanager.com/help at the part for the page, new tab; **Total loss onboarding** — `TOTAL_LOSS_GUIDE_URL`, the
+  shop's guide to what insurers do on a total loss, also a dismissible "New to total losses?" card on `CasesView`
+  (hidden per browser, localStorage `dsm_neg_tl_guide_hidden`); replay walkthrough; Help & support), 402
   subscription banner, 429 fair-use banner, paywall watcher; mounts `HelpSupportModal`.
 - `src/router/index.ts` — routes + the auth/plan guard; `setTitle`, SEO and GA per route.
 - `src/api/` — `client.ts` (fetch wrapper: bearer, 401 → `/login?redirect=`, 402/429 handling,

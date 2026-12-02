@@ -9,6 +9,11 @@
 /** The help centre's address — the only place it is written in this app. */
 export const HELP_URL = 'https://dentshopmanager.com/help'
 
+/** The shop-facing total loss onboarding guide: what to expect from the insurer and how to answer
+ *  (the same text is the "Total Loss Onboarding" program in the CRM's Training). The help
+ *  centre lists it in its src/help/app-links.ts, so its build fails if the guide disappears. */
+export const TOTAL_LOSS_GUIDE_URL = `${HELP_URL}/total-loss-onboarding`
+
 /** This app's guide on the help centre. */
 export const NEGOTIATOR_GUIDE = 'negotiator'
 

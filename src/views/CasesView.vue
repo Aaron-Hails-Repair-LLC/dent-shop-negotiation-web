@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Plus, FolderOpen, Settings2, Search, Trash2, RotateCcw, X } from 'lucide-vue-next'
+import { Plus, FolderOpen, Settings2, Search, Trash2, RotateCcw, X, GraduationCap } from 'lucide-vue-next'
+import { TOTAL_LOSS_GUIDE_URL } from '@/utils/helpGuides'
 import { listCases, listDeletedCases, restoreCase } from '@/api/negotiation'
 import { getAiUsage } from '@/api/usage'
 import { ApiError, CRM_URL } from '@/api/client'
@@ -37,6 +38,18 @@ const usage = ref<AiUsageSummary | null>(null)
 type StatusFilter = 'active' | 'all' | 'Open' | 'Settled' | 'Litigation' | 'Closed'
 type SortKey = 'updated' | 'created' | 'customer' | 'insurer' | 'storm' | 'invoice'
 const PREFS_KEY = 'dsm_neg_case_list'
+
+/** The "New to total losses?" card: shown until the user hides it (per browser). It stays in the
+ *  (?) menu as "Total loss onboarding" either way. */
+const GUIDE_HIDDEN_KEY = 'dsm_neg_tl_guide_hidden'
+const guideHidden = ref(readGuideHidden())
+function readGuideHidden(): boolean {
+  try { return localStorage.getItem(GUIDE_HIDDEN_KEY) === '1' } catch { return false }
+}
+function hideGuide() {
+  guideHidden.value = true
+  try { localStorage.setItem(GUIDE_HIDDEN_KEY, '1') } catch { /* ignore */ }
+}
 const query = ref('')
 const statusFilter = ref<StatusFilter>('active')
 const stormFilter = ref<string>('')     // '' = any, 'none' = no storm, else stormId
@@ -210,6 +223,23 @@ onMounted(async () => {
           <Plus :size="15" /> New case
         </button>
       </div>
+    </div>
+
+    <div v-if="!guideHidden" class="tl-guide card">
+      <GraduationCap :size="20" class="tl-guide-icon" aria-hidden="true" />
+      <div class="tl-guide-text">
+        <strong>New to total losses?</strong>
+        <span>
+          Read what to expect from the insurer, who will call, what they'll say and how to answer
+          so your Total Loss Invoice gets paid.
+        </span>
+      </div>
+      <a class="btn btn-sm" :href="TOTAL_LOSS_GUIDE_URL" target="_blank" rel="noopener">
+        Read the guide<span class="sr-only"> (opens in a new tab)</span>
+      </a>
+      <button class="btn btn-ghost btn-sm tl-guide-close" aria-label="Hide the total loss guide card" title="Hide (still in the ? menu)" @click="hideGuide">
+        <X :size="14" />
+      </button>
     </div>
 
     <p v-if="error" class="error-text">{{ error }}</p>
@@ -493,6 +523,49 @@ onMounted(async () => {
 .table-card {
   padding: 0;
   overflow-x: auto;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.tl-guide {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+}
+.tl-guide-icon {
+  color: var(--accent);
+  flex: none;
+}
+.tl-guide-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
+.tl-guide .btn {
+  flex: none;
+}
+@media (max-width: 600px) {
+  .tl-guide {
+    flex-wrap: wrap;
+  }
+  .tl-guide-text {
+    flex-basis: calc(100% - 80px);
+  }
 }
 .usage {
   padding: 12px 16px;
