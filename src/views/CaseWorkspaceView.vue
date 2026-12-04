@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, AlertTriangle, X, PenLine, SearchX, Sparkles, Trash2 } from 'lucide-vue-next'
+import { ArrowLeft, AlertTriangle, X, SearchX, Sparkles, Trash2 } from 'lucide-vue-next'
 import { deleteCase, getCase, getGeneratedDocs, setCaseStatus } from '@/api/negotiation'
 import { ApiError } from '@/api/client'
 import type { CaseDetail, CaseStatus, GeneratedDocs } from '@/api/types'
@@ -14,7 +14,6 @@ import CaseSidebar from '@/components/CaseSidebar.vue'
 import InvoiceCard from '@/components/InvoiceCard.vue'
 import LetterColumns from '@/components/LetterColumns.vue'
 import TimelinePanel from '@/components/TimelinePanel.vue'
-import DraftPanel from '@/components/DraftPanel.vue'
 import AskAiPanel from '@/components/AskAiPanel.vue'
 import DtpLink from '@/components/DtpLink.vue'
 import { startWorkspaceTour, workspaceTourSeen } from '@/tour'
@@ -39,8 +38,6 @@ const error = ref<string | null>(null)
 /** The case doesn't exist (or isn't this shop's) — a real page, not "Request failed (404)". */
 const notFound = ref(false)
 const counselBanner = ref(false)
-// True while DraftPanel has a draft in flight — the timeline shows its skeleton card.
-const externalDrafting = ref(false)
 
 /* The generated documents (letters + the computed invoice) load here, not in a panel:
    the header's recovery balance and both tabs read from the same result. */
@@ -192,12 +189,6 @@ async function onStatus(e: Event) {
   }
 }
 
-/** Phones: the draft panel sits below the whole timeline — one tap takes you there. */
-function jumpToDraft() {
-  const el = document.getElementById('draft-panel')
-  el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  el?.querySelector<HTMLElement>('textarea, select, button')?.focus({ preventScroll: true })
-}
 const invoice = computed(() => docs.value?.invoice ?? null)
 
 // The header's balance is the one the invoice card shows: the server's invoice (what the
@@ -250,7 +241,6 @@ watch(
     statusError.value = null
     statusBusy.value = false
     deleting.value = false
-    externalDrafting.value = false
     load(true)
   },
 )
@@ -384,29 +374,10 @@ watch(
         </div>
       </section>
 
-      <!-- Tab 2 · negotiation -->
+      <!-- Tab 2 · negotiation: one column. The shop and customer letters are written under the
+           email they answer (owner 2026-12-04), not in a column of their own. -->
       <section v-show="tab === 'nego'" class="tabpanel">
-        <button v-if="detail.case.status !== 'Litigation' && !readOnly" type="button" class="btn jump-draft" @click="jumpToDraft">
-          <PenLine :size="14" /> Generate new correspondence
-        </button>
-        <div class="nego-grid">
-          <TimelinePanel
-            data-tour="ws-timeline"
-            :detail="detail"
-            :external-drafting="externalDrafting"
-            @refresh="refresh"
-            @counsel="onCounsel"
-          />
-          <DraftPanel
-            id="draft-panel"
-            data-tour="ws-draft"
-            class="nego-right"
-            :detail="detail"
-            @refresh="refresh"
-            @counsel="onCounsel"
-            @drafting="externalDrafting = $event"
-          />
-        </div>
+        <TimelinePanel data-tour="ws-timeline" class="nego-col" :detail="detail" @refresh="refresh" @counsel="onCounsel" />
       </section>
 
       <!-- Tab 3 · Ask AI: advice on this case, with the case's files (owner 2026-11-26) -->
@@ -705,35 +676,8 @@ watch(
 }
 
 /* ---------- tab 2 layout ---------- */
-.jump-draft {
-  display: none;
-  width: 100%;
-  justify-content: center;
-  margin-bottom: 16px;
-}
-#draft-panel {
-  scroll-margin-top: 70px;
-}
-.nego-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 24px;
-  align-items: start;
-}
-.nego-right {
-  position: sticky;
-  top: 68px;
-}
-@media (max-width: 1000px) {
-  .nego-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .nego-right {
-    position: static;
-  }
-  .jump-draft {
-    display: inline-flex;
-  }
+.nego-col {
+  max-width: 960px;
 }
 @media (max-width: 600px) {
   .workspace-page {

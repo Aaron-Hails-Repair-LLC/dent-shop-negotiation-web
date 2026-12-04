@@ -71,7 +71,8 @@ tours, `@sentry/vue` (lazy). `@/` aliases `src/`. No markdown or UI library.
 - `src/views/` — `LoginView`, `HandoffView`, `EmbedView` (`/embed`, inside the CRM car page),
   `PaywallView` (`/upgrade`), `CasesView` (`/cases`), `CaseWorkspaceView` (`/cases/:id`), `NotFoundView`.
 - `src/components/` — `TimelinePanel` (the correspondence docket: paste/.eml intake, tactic read,
-  mark-sent), `DraftPanel` + `DraftQuestions` (drafting), `DraftFeedback` (the box under a draft:
+  mark-sent; one collapsible row per email with its replies under it, `utils/docket`), `DraftPanel` +
+  `DraftQuestions` (drafting; opened inside the timeline, never a column of its own), `DraftFeedback` (the box under a draft:
   what it got wrong or left out → the letter written again), `CaseSidebar` (case details + linked car,
   uploads), `InvoiceCard` (Total Loss Invoice + PDF), `LetterColumns` (generated letters),
   `AskAiPanel` (the workspace's **Ask AI** tab), `AttachFiles` (pick or upload case files for the
@@ -166,7 +167,20 @@ tours, `@sentry/vue` (lazy). `@/` aliases `src/`. No markdown or UI library.
    sender, subject and date) or drop an `.eml` (`intakeEml`); the API saves it and returns its **tactic** and an
    AI read (`analysisSummary`), shown as `TacticBadge` + "AI read". Letters the shop sent are logged
    without analysis. Newest first.
-3. **Questions before drafting** — `DraftPanel.generate()` first calls `POST …/drafts/questions`
+   **Threads + rows** (owner 2026-12-04: "6+ emails … takes too long to scroll … a dropdown for each email",
+   and the shop / customer letter "needs to be built into the email upload copy paste reply feature"): the
+   Negotiation tab is one column. `utils/docket` files each letter under the insurer email it answers (the
+   API's `replyToMessageId`; a letter with none, or an older API, stands alone) — threads newest first,
+   replies oldest first. Every row is a button (`aria-expanded`) with direction, date, sender, subject, the
+   tactic, a reply state ("No reply yet" / "Reply not sent" / "Replied", only when the API sends the field)
+   and, closed, a one-line summary (`oneLine`: the AI read, else the text). Only the newest thread (and its
+   newest letter) and anything that just arrived open by themselves; "Open all / Close all". Bodies stay in
+   the page with `v-show`. Under each open email: "Reply to this email: Shop letter / Customer letter" opens
+   `DraftPanel` there (`replyTo` fixed, `presetVoice`, `closable`; no "Replying to" picker); "Write a letter"
+   above the rows opens one that answers no email in particular (it keeps the picker). Adding an email asks
+   **Then write a reply**: Shop letter (default) / Customer letter (authorization tick required) / Not yet;
+   the letter being written shows under its email.
+3. **Questions before drafting** — `DraftPanel.generate()` (the box under an email, or "Write a letter") first calls `POST …/drafts/questions`
    (at most 3; `DraftQuestions` renders them, every one skippable), then `POST …/drafts` with the
    answers. 400/402/403/429 from the questions call is shown as the refusal; any other failure
    drafts without questions. No tone picker: the API picks the rung and returns it as a badge.

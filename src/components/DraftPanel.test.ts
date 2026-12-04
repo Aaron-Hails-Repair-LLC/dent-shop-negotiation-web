@@ -70,7 +70,7 @@ describe('DraftPanel', () => {
     expect(w.find('.generate').text()).toBe('Write letter')
     expect(w.find('.generate').attributes('disabled')).toBeDefined()
     expect(w.find('.pick-first').text()).toBe('Pick shop letter or customer letter first.')
-    expect(w.findAll('input[name="voice"]').every((r) => !(r.element as HTMLInputElement).checked)).toBe(true)
+    expect(w.findAll('input[type="radio"]').every((r) => !(r.element as HTMLInputElement).checked)).toBe(true)
     await w.find('.generate').trigger('click')
     expect(api.getDraftQuestions).not.toHaveBeenCalled()
 
@@ -86,13 +86,13 @@ describe('DraftPanel', () => {
     api.getDraftQuestions.mockResolvedValue([])
     const w = mountPanel('TX', [], [{ id: 'doc-1', fileName: 'valuation.pdf', contentType: 'application/pdf' }])
     await w.find('input[value="Shop"]').setValue(true)
-    await w.find('#draft-notes').setValue('The tow bill was $150.')
+    await w.find('#draft-notes-new').setValue('The tow bill was $150.')
     await w.find('.af-row button').trigger('click')
     await w.find('.af-list input[type="checkbox"]').setValue(true)
     await w.find('.generate').trigger('click')
     await flushPromises()
     expect(written()).toMatchObject({ voice: 'Shop', instructions: 'The tow bill was $150.', documentIds: ['doc-1'] })
-    expect((w.find('#draft-notes').element as HTMLTextAreaElement).value).toBe('')
+    expect((w.find('#draft-notes-new').element as HTMLTextAreaElement).value).toBe('')
     expect(w.find('.af-chips').exists()).toBe(false)
   })
 
@@ -108,7 +108,7 @@ describe('DraftPanel', () => {
   it('never cuts long notes, and blocks writing past the limit', async () => {
     const w = mountPanel()
     await w.find('input[value="Shop"]').setValue(true)
-    const box = w.find('#draft-notes')
+    const box = w.find('#draft-notes-new')
     expect(box.attributes('maxlength')).toBeUndefined()
     await box.setValue('a'.repeat(20_001))
     expect(w.find('.notes-hint').text()).toContain('1 character over the 20,000 limit')

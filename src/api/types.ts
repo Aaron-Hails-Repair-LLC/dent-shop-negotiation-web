@@ -100,6 +100,8 @@ export interface NegMessage {
   analysisSummary: string | null
   occurredAt: string | null
   createdAt: string
+  /** The insurer email this letter answers (null = none). Absent from an older API. */
+  replyToMessageId?: string | null
 }
 
 export interface Fact {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { PenLine, Sparkles } from 'lucide-vue-next'
+import { PenLine, Sparkles, X } from 'lucide-vue-next'
 import { deleteFact, deleteStandingAnswer, getDraftQuestions, getStandingAnswers, streamDraft } from '@/api/negotiation'
 import { ApiError } from '@/api/client'
 import type { CaseDetail, DraftAnswer, DraftQuestion, DraftRequest, DraftVoice, StandingAnswer } from '@/api/types'
@@ -13,10 +13,22 @@ import DraftQuestions from '@/components/DraftQuestions.vue'
 import AttachFiles from '@/components/AttachFiles.vue'
 import { MAX_LETTER_NOTES, letterLabel, notesHint } from '@/utils/letterChoice'
 
-const props = defineProps<{ detail: CaseDetail }>()
+const props = defineProps<{
+  detail: CaseDetail
+  /** The insurer email this letter answers, fixed by where the box was opened (under that
+   *  email on the timeline, owner 2026-12-04). Left out: the box asks which email. */
+  replyTo?: string
+  /** The letter picked on the button that opened the box. */
+  presetVoice?: DraftVoice
+  /** Shown inside the timeline: a ✕ to close it. */
+  closable?: boolean
+}>()
 const emit = defineEmits<{
   refresh: []
   counsel: []
+  close: []
+  /** the letter was written and saved */
+  written: []
   /** mirrors the busy state so the timeline can show a "drafting" skeleton card */
   drafting: [busy: boolean]
 }>()
@@ -112,7 +124,13 @@ async function removeStanding(id: string) {
 /** Who the letter is from. Nothing is picked until the owner picks (owner 2026-12-02: "it's
  *  confusing if we need to draft a customer letter or shop letter, that should be a selection
  *  before you click write letter"). */
-const voice = ref<DraftVoice | null>(null)
+const voice = ref<DraftVoice | null>(props.presetVoice ?? null)
+watch(
+  () => props.presetVoice,
+  (v) => {
+    if (v) voice.value = v
+  },
+)
 const customerAuthorized = ref(false)
 /** The owner's notes for this letter (sent as `instructions`). */
 const instructions = ref('')
@@ -128,7 +146,9 @@ function growNotes() {
   el.style.height = 'auto'
   el.style.height = `${el.scrollHeight + 2}px`
 }
-const replyToMessageId = ref('')
+/** Several boxes can be open on one page (one per email): their ids must differ. */
+const notesId = `draft-notes-${props.replyTo ?? 'new'}`
+const replyToMessageId = ref(props.replyTo ?? '')
 
 const inboundMessages = computed(() =>
   props.detail.messages
@@ -141,7 +161,7 @@ const inboundMessages = computed(() =>
 watch(
   () => inboundMessages.value[0]?.id,
   (newest, previous) => {
-    if (!newest) return
+    if (!newest || props.replyTo) return
     if (!replyToMessageId.value || replyToMessageId.value === previous) {
       replyToMessageId.value = newest
     }
@@ -237,6 +257,7 @@ async function write(request: DraftRequest, answers: DraftAnswer[]) {
     if (result.recommendsCounsel) emit('counsel')
     if (answers.some((a) => a.always)) void loadStanding()
     emit('refresh')
+    emit('written')
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : 'Draft generation failed.'
   } finally {
@@ -255,7 +276,12 @@ function answer(answers: DraftAnswer[]) {
 
 <template>
   <section class="card draft-panel">
-    <div class="panel-title"><PenLine :size="13" class="title-icon" /> Generate new correspondence</div>
+    <div class="panel-title">
+      <span><PenLine :size="13" class="title-icon" /> {{ replyTo ? 'Reply to this email' : 'Generate new correspondence' }}</span>
+      <button v-if="closable && !busy" type="button" class="btn btn-ghost btn-sm close-x" aria-label="Close" @click="emit('close')">
+        <X :size="14" />
+      </button>
+    </div>
 
     <div v-if="isLitigation" class="notice-amber">
       This case is in litigation — the assistant no longer drafts correspondence. Your attorney
@@ -319,7 +345,7 @@ function answer(answers: DraftAnswer[]) {
       <p v-if="savedError" class="error-text" role="alert">{{ savedError }}</p>
 
       <!-- the owner's copy, verbatim (2026-08-24 feedback) -->
-      <div class="auto-tone">
+      <div v-if="!replyTo" class="auto-tone">
         <Sparkles :size="13" class="auto-tone-icon" />
         <span
           >Use the prebuilt messages in Documents or generate new correspondence for the claim —
@@ -333,14 +359,14 @@ function answer(answers: DraftAnswer[]) {
         <legend class="group-label">1. Which letter?</legend>
         <div class="voice-options">
           <label class="voice-option" :class="{ selected: voice === 'Shop' }">
-            <input v-model="voice" type="radio" name="voice" value="Shop" />
+            <input v-model="voice" type="radio" :name="`${notesId}-voice`" value="Shop" />
             <span class="vo-text">
               <span class="vo-title">Shop letter</span>
               <span class="vo-sub">From your shop to the adjuster</span>
             </span>
           </label>
           <label class="voice-option" :class="{ selected: voice === 'Customer' }">
-            <input v-model="voice" type="radio" name="voice" value="Customer" />
+            <input v-model="voice" type="radio" :name="`${notesId}-voice`" value="Customer" />
             <span class="vo-text">
               <span class="vo-title">Customer letter</span>
               <span class="vo-sub">For your customer to send in their own name</span>
@@ -354,7 +380,7 @@ function answer(answers: DraftAnswer[]) {
       </fieldset>
 
       <!-- reply to -->
-      <label v-if="inboundMessages.length" class="field reply-to">
+      <label v-if="inboundMessages.length && !replyTo" class="field reply-to">
         <span>2. Replying to</span>
         <select v-model="replyToMessageId">
           <option value="">Latest context — no specific message</option>
@@ -366,18 +392,18 @@ function answer(answers: DraftAnswer[]) {
 
       <!-- notes + files for this letter (owner 2026-12-02) -->
       <div class="field notes">
-        <label for="draft-notes">{{ inboundMessages.length ? '3.' : '2.' }} Notes for this letter (optional)</label>
+        <label :for="notesId">{{ inboundMessages.length && !replyTo ? '3.' : '2.' }} Notes for this letter (optional)</label>
         <textarea
-          id="draft-notes"
+          :id="notesId"
           ref="notesBox"
           v-model="instructions"
           rows="3"
-          aria-describedby="draft-notes-hint"
+          :aria-describedby="`${notesId}-hint`"
           placeholder="Anything the letter must say or use, e.g. “Cite the 12 days of storage since June 20. The tow bill was $150.”"
           @input="growNotes"
         />
         <p
-          id="draft-notes-hint"
+          :id="`${notesId}-hint`"
           class="notes-hint"
           :class="{ over: notesTooLong }"
           :role="notesTooLong ? 'alert' : undefined"
@@ -385,7 +411,7 @@ function answer(answers: DraftAnswer[]) {
           {{ notesNote ?? 'Attach the insurer’s valuation, photos or receipts and the assistant reads them for this letter.' }}
         </p>
         <AttachFiles
-          id="draft-files"
+          :id="`${notesId}-files`"
           v-model="files"
           :documents="detail.documents"
           :case-id="caseId"
@@ -437,6 +463,15 @@ function answer(answers: DraftAnswer[]) {
 .draft-panel {
   display: flex;
   flex-direction: column;
+}
+.draft-panel > .panel-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.close-x {
+  margin: -6px -6px -6px 0;
 }
 .title-icon {
   vertical-align: -2px;

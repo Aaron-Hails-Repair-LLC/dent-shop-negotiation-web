@@ -16,7 +16,6 @@ vi.mock('@/tour', () => ({ workspaceTourSeen: () => true, startWorkspaceTour: vi
 
 import CaseWorkspaceView from './CaseWorkspaceView.vue'
 import CaseSidebar from '@/components/CaseSidebar.vue'
-import DraftPanel from '@/components/DraftPanel.vue'
 import InvoiceCard from '@/components/InvoiceCard.vue'
 import LetterColumns from '@/components/LetterColumns.vue'
 import TimelinePanel from '@/components/TimelinePanel.vue'
@@ -274,22 +273,19 @@ describe('CaseWorkspaceView case reads', () => {
     expect(wrapper.get('h1').text()).toBe('Jones — 2019 F-150')
   })
 
-  it("the previous case's counsel banner, status error and running draft don't carry over", async () => {
+  it("the previous case's counsel banner, and status error don't carry over", async () => {
     api.getGeneratedDocs.mockResolvedValueOnce(docsWith(100))
     const { wrapper, router } = await mountWorkspace()
     useAuthStore().role = 'Owner' // the status picker shows
     await flushPromises()
 
     wrapper.getComponent(TimelinePanel).vm.$emit('counsel')
-    wrapper.getComponent(DraftPanel).vm.$emit('drafting', true)
     api.setCaseStatus.mockRejectedValueOnce(new ApiError(409, 'Status not changed.'))
     await wrapper.get('select').setValue('Settled')
     await flushPromises()
     expect(wrapper.find('.counsel-banner').exists()).toBe(true)
     expect(wrapper.text()).toContain('Status not changed.')
-    expect(wrapper.getComponent(TimelinePanel).props('externalDrafting')).toBe(true)
 
-    // Case A's draft panel unmounts with A, so it never reports its draft ending.
     api.getCase.mockResolvedValueOnce(caseB)
     api.getGeneratedDocs.mockResolvedValueOnce(docsWith(300))
     await openCase(wrapper, router, 'case-2')
@@ -298,7 +294,6 @@ describe('CaseWorkspaceView case reads', () => {
     expect(wrapper.get('h1').text()).toBe('Jones — 2019 F-150')
     expect(wrapper.find('.counsel-banner').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Status not changed.')
-    expect(wrapper.getComponent(TimelinePanel).props('externalDrafting')).toBe(false)
   })
 })
 

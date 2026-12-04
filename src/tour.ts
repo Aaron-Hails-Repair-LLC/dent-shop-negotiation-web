@@ -137,7 +137,7 @@ export function startWorkspaceTour() {
         popover: {
           title: 'The negotiation tab',
           description:
-            'Paste or upload the insurer’s email — we read it, name the tactic, and draft your reply automatically. Newest messages sit at the top; this timeline is your evidence.',
+            'Paste or upload the insurer’s email and pick the reply: a shop letter or a customer letter. We read it, name the tactic and write the reply under it. Each email is one row, newest on top: click it to open it. This timeline is your evidence.',
         },
       },
       {
@@ -146,7 +146,7 @@ export function startWorkspaceTour() {
         popover: {
           title: 'Need something custom?',
           description:
-            'When the insurer sends something the prebuilt letters don’t cover, generate new correspondence here — as the shop or in your customer’s voice. You review before anything is sent.',
+            'Under any email, “Shop letter” or “Customer letter” writes a reply to it. “Write a letter” here writes one that answers no email in particular. You review before anything is sent.',
         },
       },
     ],

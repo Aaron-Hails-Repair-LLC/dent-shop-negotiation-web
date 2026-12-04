@@ -3,7 +3,10 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { copyLetter, letterToHtml } from '@/utils/letterMarkdown'
 import { draftPreview } from '@/utils/draftPreview'
 import type { Directive } from 'vue'
-import { Copy, Check, Send, Inbox, Sparkles, MailPlus, Wand2, Trash2, ArrowUpRight, ArrowDownLeft } from 'lucide-vue-next'
+import {
+  Copy, Check, Send, Inbox, Sparkles, MailPlus, Wand2, Trash2, ArrowUpRight, ArrowDownLeft,
+  ChevronRight, PenLine, Reply, ChevronsDownUp, ChevronsUpDown,
+} from 'lucide-vue-next'
 import {
   streamDraft,
   streamRevise,
@@ -17,7 +20,8 @@ import {
   setMessageKind,
 } from '@/api/negotiation'
 import { ApiError } from '@/api/client'
-import type { CaseDetail, DraftAnswer, DraftQuestion, DraftRequest, NegMessage, RememberedNote } from '@/api/types'
+import type { CaseDetail, DraftAnswer, DraftQuestion, DraftRequest, DraftVoice, NegMessage, RememberedNote } from '@/api/types'
+import { buildThreads, docketRows, oneLine, replyState, type DocketThread } from '@/utils/docket'
 import { isSavedForEveryCase, noteSavedForEveryCase, savedForEveryCaseVersion } from '@/utils/savedForEveryCase'
 import { formatDateTime } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
@@ -26,6 +30,7 @@ import BlanksNotice from '@/components/BlanksNotice.vue'
 import DateField from '@/components/DateField.vue'
 import DraftQuestions from '@/components/DraftQuestions.vue'
 import DraftFeedback from '@/components/DraftFeedback.vue'
+import DraftPanel from '@/components/DraftPanel.vue'
 import { findBlanks } from '@/utils/placeholders'
 import { readEmlPreview, type EmlPreview } from '@/utils/emlHeaders'
 import { looksLikeEmlName, tooLargeMessage } from '@/utils/uploads'
@@ -65,6 +70,59 @@ const docketNo = computed(() => {
   sorted.value.forEach((m, i) => map.set(m.id, n - i))
   return map
 })
+/* ---------- threads + open rows ----------
+   Each insurer email heads a thread with the letters written in reply to it. Every row opens
+   and closes on its own; closed, it shows one line. The newest thread is open (and its newest
+   letter), as is anything that just arrived; the rest wait closed until clicked. */
+const threads = computed(() => buildThreads(props.detail.messages))
+const rows = computed(() => docketRows(threads.value))
+const threadById = computed(() => new Map(threads.value.map((t) => [t.head.id, t])))
+const threadIdOf = computed(() => new Map(rows.value.map((r) => [r.m.id, r.threadId])))
+function threadOf(id: string): DocketThread | undefined {
+  return threadById.value.get(id)
+}
+function threadState(id: string) {
+  const t = threadOf(id)
+  return t ? replyState(t) : null
+}
+function summaryOf(m: NegMessage): string {
+  return oneLine(m)
+}
+const openOverride = ref<Map<string, boolean>>(new Map())
+const defaultOpen = computed(() => {
+  const first = threads.value[0]
+  const ids = new Set<string>()
+  if (first) {
+    ids.add(first.head.id)
+    const lastReply = first.replies[first.replies.length - 1]
+    if (lastReply) ids.add(lastReply.id)
+  }
+  return ids
+})
+function isOpen(id: string): boolean {
+  return openOverride.value.get(id) ?? defaultOpen.value.has(id)
+}
+function setOpen(ids: string[], open: boolean) {
+  const next = new Map(openOverride.value)
+  for (const id of ids) next.set(id, open)
+  openOverride.value = next
+}
+function toggle(id: string) {
+  setOpen([id], !isOpen(id))
+}
+/** Opens a message and the thread it sits in. */
+function reveal(id: string) {
+  const thread = threadIdOf.value.get(id)
+  setOpen(thread && thread !== id ? [thread, id] : [id], true)
+}
+const allOpen = computed(() => rows.value.every((r) => isOpen(r.m.id)))
+function setAll(open: boolean) {
+  setOpen(
+    rows.value.map((r) => r.m.id),
+    open,
+  )
+}
+
 // The newest entry, when it's an unsent draft, is the one thing to act on.
 const latestDraftId = computed(() =>
   sorted.value[0]?.kind === 'Draft' ? sorted.value[0].id : null,
@@ -91,11 +149,14 @@ function whenLine(m: NegMessage): string {
 // scrolled into view, so a refresh never silently rearranges the page under the user.
 const knownIds = ref<Set<string> | null>(null)
 const newIds = ref<Set<string>>(new Set())
+let knownCase: string | null = null
 
 watch(
   () => props.detail.messages,
   async (msgs) => {
-    if (knownIds.value === null) {
+    // First load, or another case opened in the same workspace: nothing here is "new".
+    if (knownIds.value === null || knownCase !== props.detail.case.id) {
+      knownCase = props.detail.case.id
       knownIds.value = new Set(msgs.map((m) => m.id))
       return
     }
@@ -103,6 +164,8 @@ watch(
     if (fresh.length === 0) return
     for (const m of fresh) knownIds.value.add(m.id)
     newIds.value = new Set(fresh.map((m) => m.id))
+    await nextTick()
+    for (const m of fresh) reveal(m.id)
     await nextTick()
     document
       .getElementById(`msg-${fresh[0].id}`)
@@ -144,6 +207,19 @@ const inOccurredAt = ref('')
 const inClaimNumber = ref('')
 /** "This is a letter I sent": logged as Sent — no AI read of it, no reply drafted. */
 const inSent = ref(false)
+/** Which letter to write in reply once the email is in (owner 2026-12-04: the shop and customer
+ *  letters belong in the paste / upload flow, not in a column of their own). */
+const inReply = ref<DraftVoice | 'none'>('Shop')
+const inCustomerOk = ref(false)
+watch(inReply, (v) => {
+  if (v !== 'Customer') inCustomerOk.value = false
+})
+const replyBlocked = computed(() => !inSent.value && inReply.value === 'Customer' && !inCustomerOk.value)
+const submitLabel = computed(() => {
+  if (inSent.value) return null
+  if (inReply.value === 'none') return 'Add email'
+  return inReply.value === 'Customer' ? 'Add & write customer letter' : 'Add & write shop letter'
+})
 const emlInput = ref<HTMLInputElement | null>(null)
 const intakeBusy = ref(false)
 const intakeError = ref<string | null>(null)
@@ -252,7 +328,11 @@ const ALL_STEPS = computed(
 )
 // Logging a letter the shop sent is one step — no analysis, no reply.
 const STEPS = computed(() =>
-  inSent.value ? [{ key: 'saving', label: 'Logging your letter' } as const] : ALL_STEPS.value,
+  inSent.value
+    ? [{ key: 'saving', label: 'Logging your letter' } as const]
+    : inReply.value === 'none'
+      ? ALL_STEPS.value.slice(0, 2)
+      : ALL_STEPS.value,
 )
 /** Set when the server filed an upload as the shop's own letter (it came from the shop's address). */
 const loggedAsSentNote = ref<string | null>(null)
@@ -274,12 +354,17 @@ function onIntakeAnswers(answers: DraftAnswer[]) {
   answerQuestions = null
 }
 
-async function autoDraftReply(inbound: NegMessage) {
+/** The email whose reply the intake is writing: the letter appears under it. */
+const intakeFor = ref<string | null>(null)
+
+async function autoDraftReply(inbound: NegMessage, voice: DraftVoice) {
   // Tone is omitted: the assistant reads the escalation ladder (including the tactic it
   // just classified on this inbound) and picks the tier the facts support.
+  intakeFor.value = inbound.id
+  reveal(inbound.id)
   const request: DraftRequest = {
-    voice: 'Shop',
-    customerAuthorized: false,
+    voice,
+    customerAuthorized: voice === 'Customer' && inCustomerOk.value,
     replyToMessageId: inbound.id,
     instructions: null,
   }
@@ -312,9 +397,10 @@ async function autoDraftReply(inbound: NegMessage) {
     const reason = e instanceof ApiError ? e.message : null
     draftFailNote.value = reason
       ? `The email was saved, but the automatic reply draft failed: ${reason}`
-      : 'The email was saved, but the automatic reply draft failed — use “Draft a reply” on the right to retry.'
+      : 'The email was saved, but the automatic reply draft failed — use “Shop letter” or “Customer letter” under the email to try again.'
   }
   draftPreview.value = ''
+  intakeFor.value = null
   emit('refresh')
 }
 
@@ -342,8 +428,9 @@ async function runIntake(intake: () => Promise<NegMessage>): Promise<boolean> {
     emit('refresh') // the email appears (highlighted, on top) while the draft is written
     // Only mail FROM the insurer gets a reply drafted. The shop's own letter — logged on
     // purpose, or recognized by the server from the shop's address — just joins the record.
-    if (saved.kind === 'Inbound') await autoDraftReply(saved)
-    else if (!inSent.value)
+    if (saved.kind === 'Inbound') {
+      if (inReply.value !== 'none') await autoDraftReply(saved, inReply.value)
+    } else if (!inSent.value)
       loggedAsSentNote.value =
         'That email came from your own address, so it was logged as a letter your shop sent. Wrong? Use “File as received” on it.'
     intakePhase.value = 'done'
@@ -522,8 +609,45 @@ async function onRevise(m: NegMessage, feedback: string, documentIds: string[] =
 // The skeleton card shows whenever ANY draft is being written — the auto-draft here, a
 // manual one from DraftPanel, or a rewrite from the owner's feedback.
 const draftingVisible = computed(
-  () => intakePhase.value === 'drafting' || !!props.externalDrafting || revisingId.value !== null,
+  () =>
+    intakePhase.value === 'drafting' ||
+    !!props.externalDrafting ||
+    composerDrafting.value ||
+    revisingId.value !== null,
 )
+
+/* ---------- writing a letter, under the email it answers ----------
+   "Shop letter" / "Customer letter" under an email opens the letter box right there, for that
+   email; "Write a letter" at the top opens one that answers no email in particular. One box at
+   a time. (Owner 2026-12-04: the letters "need to be built into the email … reply feature",
+   not sit in the right-hand column.) */
+const composer = ref<{ replyTo: string | null; voice: DraftVoice | null } | null>(null)
+const composerDrafting = ref(false)
+const canWrite = computed(() => !readOnly.value && props.detail.case.status !== 'Litigation')
+function openComposer(replyTo: string | null, voice: DraftVoice | null) {
+  if (composerDrafting.value) return
+  composer.value = { replyTo, voice }
+  if (replyTo) reveal(replyTo)
+  void nextTick(() =>
+    document.querySelector('.composer-entry')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }),
+  )
+}
+// Another case opened in the same workspace: nothing of the previous one's rows or letter box stays.
+watch(caseId, () => {
+  composer.value = null
+  openOverride.value = new Map()
+})
+watch(composer, (c) => {
+  if (!c) composerDrafting.value = false
+})
+/** Where the letter being written will land: under this email's thread, or (null) at the top. */
+const draftingIn = computed<string | null>(() => {
+  let id: string | null = null
+  if (revisingId.value) id = threadIdOf.value.get(revisingId.value) ?? null
+  else if (intakePhase.value === 'drafting') id = intakeFor.value
+  else if (composerDrafting.value) id = composer.value?.replyTo ?? null
+  return id && threadById.value.has(id) && isOpen(id) ? id : null
+})
 
 /* ---------- per-message actions ---------- */
 
@@ -650,7 +774,9 @@ function fromLine(m: NegMessage): string {
           {{
             inSent || loggedAsSentNote
               ? 'Done — your letter is on the record at the top of the timeline.'
-              : "Done — your email and the AI's reply draft are at the top of the timeline."
+              : inReply === 'none'
+                ? 'Done — your email is at the top of the timeline.'
+                : "Done — your email is at the top of the timeline, with the reply under it."
           }}
         </p>
       </div>
@@ -671,6 +797,29 @@ function fromLine(m: NegMessage): string {
             drafted). Email from your own address is recognized automatically.
           </span>
         </label>
+
+        <!-- the reply is part of adding the email (owner 2026-12-04) -->
+        <fieldset v-if="!inSent" class="reply-pick">
+          <legend>Then write a reply</legend>
+          <div class="reply-options">
+            <label class="reply-option" :class="{ selected: inReply === 'Shop' }">
+              <input v-model="inReply" type="radio" name="intake-reply" value="Shop" />
+              <span><b>Shop letter</b><small>From your shop to the adjuster</small></span>
+            </label>
+            <label class="reply-option" :class="{ selected: inReply === 'Customer' }">
+              <input v-model="inReply" type="radio" name="intake-reply" value="Customer" />
+              <span><b>Customer letter</b><small>For your customer to send in their name</small></span>
+            </label>
+            <label class="reply-option" :class="{ selected: inReply === 'none' }">
+              <input v-model="inReply" type="radio" name="intake-reply" value="none" />
+              <span><b>Not yet</b><small>Just add the email and its AI read</small></span>
+            </label>
+          </div>
+          <label v-if="inReply === 'Customer'" class="authz">
+            <input v-model="inCustomerOk" type="checkbox" />
+            <span>The customer authorized a letter in their name <em>(required)</em></span>
+          </label>
+        </fieldset>
 
         <form v-if="intakeTab === 'paste'" @submit.prevent="submitPaste">
           <label class="field">
@@ -734,8 +883,8 @@ function fromLine(m: NegMessage): string {
           <p v-if="intakeError" class="error-text">{{ intakeError }}</p>
           <div class="intake-actions">
             <button class="btn btn-ghost" type="button" @click="showIntake = false">Cancel</button>
-            <button class="btn btn-primary" type="submit" :disabled="intakeBusy || !fieldsVisible">
-              {{ inSent ? 'Log sent letter' : 'Add & draft reply' }}
+            <button class="btn btn-primary" type="submit" :disabled="intakeBusy || !fieldsVisible || replyBlocked">
+              {{ submitLabel ?? 'Log sent letter' }}
             </button>
           </div>
         </form>
@@ -761,12 +910,30 @@ function fromLine(m: NegMessage): string {
           <p v-if="intakeError" class="error-text">{{ intakeError }}</p>
           <div class="intake-actions">
             <button class="btn btn-ghost" type="button" @click="showIntake = false">Cancel</button>
-            <button class="btn btn-primary" type="submit" :disabled="intakeBusy || !emlReady">
-              {{ inSent ? 'Upload & log sent letter' : 'Upload & draft reply' }}
+            <button class="btn btn-primary" type="submit" :disabled="intakeBusy || !emlReady || replyBlocked">
+              {{ inSent ? 'Upload & log sent letter' : (submitLabel ?? '').replace('Add', 'Upload') }}
             </button>
           </div>
         </form>
       </template>
+    </div>
+
+    <div v-if="sorted.length || canWrite" class="docket-tools">
+      <button
+        v-if="canWrite && !(composer && composer.replyTo === null)"
+        type="button"
+        class="btn btn-sm"
+        data-tour="ws-draft"
+        :disabled="composerDrafting"
+        @click="openComposer(null, null)"
+      >
+        <PenLine :size="14" /> Write a letter
+      </button>
+      <span class="tools-gap"></span>
+      <button v-if="rows.length > 1" type="button" class="btn btn-ghost btn-sm" @click="setAll(!allOpen)">
+        <component :is="allOpen ? ChevronsDownUp : ChevronsUpDown" :size="14" />
+        {{ allOpen ? 'Close all' : 'Open all' }}
+      </button>
     </div>
 
     <p v-if="actionError" class="error-text">{{ actionError }}</p>
@@ -784,241 +951,334 @@ function fromLine(m: NegMessage): string {
     </div>
 
     <div class="docket">
-      <!-- a draft is being written: visible placeholder where it will land (top = newest) -->
-      <div v-if="draftingVisible" class="entry you latest">
-        <span class="node writing"><Sparkles :size="13" /></span>
-        <div class="ehead"><span class="dir draft-dir">✦ AI draft</span></div>
-        <div class="card msg draft drafting-skeleton">
-          <p class="drafting-note">
-            <span class="spinner"></span>
-            {{ revisingId ? 'Writing the letter again with your changes…' : 'Writing your reply…' }}
-          </p>
-          <!-- eslint-disable-next-line vue/no-v-html -- letterToHtml escapes the text first -->
-          <div v-if="draftPreview" class="drafting-text" v-html="letterToHtml(draftPreview)"></div>
-          <template v-else>
-            <div class="shimmer-line" style="width: 92%"></div>
-            <div class="shimmer-line" style="width: 78%"></div>
-            <div class="shimmer-line" style="width: 85%"></div>
-          </template>
+      <!-- a letter not tied to one email is being written: it lands at the top -->
+      <template v-if="!draftingIn">
+        <div v-if="draftingVisible" class="entry you latest" >
+          <span class="node writing"><Sparkles :size="13" /></span>
+          <div class="ehead static"><span class="dir draft-dir">✦ AI draft</span></div>
+          <div class="card msg draft drafting-skeleton">
+            <p class="drafting-note">
+              <span class="spinner"></span>
+              {{ revisingId ? 'Writing the letter again with your changes…' : 'Writing your reply…' }}
+            </p>
+            <!-- eslint-disable-next-line vue/no-v-html -- letterToHtml escapes the text first -->
+            <div v-if="draftPreview" class="drafting-text" v-html="letterToHtml(draftPreview)"></div>
+            <template v-else>
+              <div class="shimmer-line" style="width: 92%"></div>
+              <div class="shimmer-line" style="width: 78%"></div>
+              <div class="shimmer-line" style="width: 85%"></div>
+            </template>
+          </div>
         </div>
+      </template>
+
+      <!-- a letter being written from the box at the top -->
+      <div v-if="composer && composer.replyTo === null" class="entry you composer-entry">
+        <span class="node"><PenLine :size="13" /></span>
+        <DraftPanel
+          :key="'new'"
+          class="composer"
+          :detail="detail"
+          :preset-voice="composer.voice ?? undefined"
+          closable
+          @refresh="emit('refresh')"
+          @counsel="emit('counsel')"
+          @drafting="composerDrafting = $event"
+          @written="composer = null"
+          @close="composer = null"
+        />
       </div>
 
-      <article
-        v-for="m in sorted"
-        :id="`msg-${m.id}`"
-        :key="m.id"
-        class="entry"
-        :class="{
-          them: m.kind === 'Inbound',
-          you: m.kind !== 'Inbound',
-          sentE: m.kind === 'Sent',
-          latest: m.id === latestDraftId && !draftingVisible,
-        }"
-      >
-        <span class="node">{{ docketNo.get(m.id) }}</span>
-        <div class="ehead">
-          <span class="dir">{{ dirLabel(m) }}</span>
-          <span class="when">{{ whenLine(m) }}</span>
-        </div>
-
-        <div
-          class="card msg"
+      <!-- one row per email or letter (owner 2026-12-04: "a dropdown for each email"); the
+           letters written in reply to an email sit under it, with its own reply box -->
+      <template v-for="{ m, threadId, depth, last } in rows" :key="m.id">
+        <article
+          v-show="depth === 0 || isOpen(threadId)"
+          :id="`msg-${m.id}`"
+          class="entry"
           :class="{
-            draft: m.kind === 'Draft',
-            sent: m.kind === 'Sent',
-            'is-new': newIds.has(m.id),
-            revising: revisingId === m.id,
+            them: m.kind === 'Inbound',
+            you: m.kind !== 'Inbound',
+            sentE: m.kind === 'Sent',
+            reply: depth === 1,
+            open: isOpen(m.id),
+            latest: m.id === latestDraftId && !draftingVisible,
           }"
         >
-          <header
-            v-if="m.id === latestDraftId || (m.kind === 'Inbound' && m.tactic !== 'None') || m.voice"
-            class="msg-head"
+          <span class="node">{{ docketNo.get(m.id) }}</span>
+          <button
+            type="button"
+            class="ehead"
+            :aria-expanded="isOpen(m.id)"
+            :aria-controls="`body-${m.id}`"
+            @click="toggle(m.id)"
           >
-            <div class="msg-badges">
-              <span v-if="m.id === latestDraftId" class="latest-pill">⚡ Latest — review &amp; send</span>
+            <ChevronRight :size="15" class="chev" aria-hidden="true" />
+            <span class="ehead-main">
+              <span class="ehead-top">
+                <span class="dir">{{ dirLabel(m) }}</span>
+                <span class="when">{{ whenLine(m) }}</span>
+              </span>
+              <span class="ehead-subject">{{ m.subject || '(no subject)' }}</span>
+              <span v-if="!isOpen(m.id)" class="ehead-summary">{{ summaryOf(m) }}</span>
+            </span>
+            <span class="ehead-pills">
               <TacticBadge v-if="m.kind === 'Inbound' && m.tactic !== 'None'" :tactic="m.tactic" />
               <span v-if="m.voice && m.kind !== 'Inbound'" class="pill pill-gray">
-                {{ m.voice === 'Customer' ? 'Customer voice' : 'Shop letter' }}
+                {{ m.voice === 'Customer' ? 'Customer letter' : 'Shop letter' }}
               </span>
-            </div>
-          </header>
+              <span v-if="m.kind === 'Draft'" class="pill pill-amber">Not sent</span>
+              <template v-if="depth === 0 && threadOf(m.id)">
+                <span v-if="threadState(m.id) === 'sent'" class="pill pill-green">Replied</span>
+                <span v-else-if="threadState(m.id) === 'drafted'" class="pill pill-amber">Reply not sent</span>
+                <span v-else-if="threadState(m.id) === 'none'" class="pill pill-gray">No reply yet</span>
+                <span v-if="!isOpen(m.id) && threadOf(m.id)!.replies.length" class="pill pill-gray">
+                  {{ threadOf(m.id)!.replies.length }} {{ threadOf(m.id)!.replies.length === 1 ? 'letter' : 'letters' }}
+                </span>
+              </template>
+            </span>
+          </button>
+            <div
+              v-show="isOpen(m.id)"
+              :id="`body-${m.id}`"
+              class="card msg"
+              :class="{
+                draft: m.kind === 'Draft',
+                sent: m.kind === 'Sent',
+                'is-new': newIds.has(m.id),
+                revising: revisingId === m.id,
+              }"
+            >
+              <p v-if="m.id === latestDraftId" class="msg-head"><span class="latest-pill">⚡ Latest — review &amp; send</span></p>
 
-          <!-- the assistant's answer to the owner's feedback, on the letter it rewrote -->
-          <div v-if="m.kind === 'Draft' && revisedNote?.id === m.id" class="ai-read revised-note" role="status">
+              <!-- the assistant's answer to the owner's feedback, on the letter it rewrote -->
+              <div v-if="m.kind === 'Draft' && revisedNote?.id === m.id" class="ai-read revised-note" role="status">
+                <Sparkles :size="14" class="ai-icon" />
+                <div>
+                  <p class="ai-label">Rewritten from your feedback</p>
+                  <p v-if="revisedNote.text">{{ revisedNote.text }}</p>
+                  <!-- what the next letters on this case will already know -->
+                  <template v-if="keptRows.length">
+                    <p class="kept-title">Saved for this case, so you don't have to say it again:</p>
+                    <ul class="kept">
+                      <li v-for="r in keptRows" :key="r.text">
+                        <span class="kept-text">{{ r.text }}</span>
+                        <template v-if="r.everyLetter && !readOnly">
+                          <span
+                            v-if="isSavedForEveryCase(r.text)"
+                            :ref="(el) => setEveryDone(r.text, el)"
+                            class="kept-done"
+                            tabindex="-1"
+                          ><Check :size="12" /> Saved for every case</span>
+                          <button
+                            v-else
+                            type="button"
+                            class="btn btn-sm kept-every"
+                            :disabled="savingForEvery !== null"
+                            @click="saveForEveryCase(r)"
+                          >
+                            <span v-if="savingForEvery === r.text" class="spinner"></span>
+                            Save for every case
+                          </button>
+                        </template>
+                      </li>
+                    </ul>
+                    <p v-if="everyError" class="error-text" role="alert">{{ everyError }}</p>
+                    <p class="kept-hint">To remove one, open “Saved for this case” in the Generate new correspondence box.</p>
+                  </template>
+                </div>
+              </div>
+
+          <!-- Letters are light Markdown (bold headings, bullets); letterToHtml escapes first, so
+               inbound email text can never become markup. -->
+          <!-- our own letters (drafts, sent) highlight any blank the drafter left; the insurer's
+               text is shown exactly as received -->
+          <BlanksNotice
+            v-if="m.kind === 'Draft'"
+            :blanks="findBlanks(m.subject, m.body)"
+            what="new drafts"
+            class="draft-blanks"
+          />
+          <div
+            class="msg-body"
+            :class="{ clamped: isClamped(m) }"
+            v-html="letterToHtml(m.body, { highlightBlanks: m.kind !== 'Inbound' })"
+          ></div>
+          <button
+            v-if="m.kind !== 'Draft' && m.body.length > LONG_BODY"
+            class="btn btn-ghost btn-sm expand-toggle"
+            type="button"
+            @click="toggleExpand(m.id)"
+          >
+            {{ expandedIds.has(m.id) ? 'Collapse' : 'Read the full email' }}
+          </button>
+
+          <!-- read the letter, then say what it got wrong or left out: the assistant writes it again -->
+          <DraftFeedback
+            v-if="m.kind === 'Draft' && canRevise"
+            :id="m.id"
+            :busy="revisingId === m.id"
+            :blocked="draftingVisible && revisingId !== m.id"
+            :error="reviseError?.id === m.id ? reviseError.text : null"
+            :documents="detail.documents"
+            :case-id="detail.case.id"
+            @submit="(text, ids) => onRevise(m, text, ids)"
+            @uploaded="emit('refresh')"
+          />
+
+          <!-- "Why this draft" removed per owner feedback — the rationale stays internal;
+               only inbound emails keep their AI read (tactic + suggested next step). -->
+          <div v-if="m.analysisSummary && m.kind === 'Inbound'" class="ai-read">
             <Sparkles :size="14" class="ai-icon" />
             <div>
-              <p class="ai-label">Rewritten from your feedback</p>
-              <p v-if="revisedNote.text">{{ revisedNote.text }}</p>
-              <!-- what the next letters on this case will already know -->
-              <template v-if="keptRows.length">
-                <p class="kept-title">Saved for this case, so you don't have to say it again:</p>
-                <ul class="kept">
-                  <li v-for="r in keptRows" :key="r.text">
-                    <span class="kept-text">{{ r.text }}</span>
-                    <template v-if="r.everyLetter && !readOnly">
-                      <span
-                        v-if="isSavedForEveryCase(r.text)"
-                        :ref="(el) => setEveryDone(r.text, el)"
-                        class="kept-done"
-                        tabindex="-1"
-                      ><Check :size="12" /> Saved for every case</span>
-                      <button
-                        v-else
-                        type="button"
-                        class="btn btn-sm kept-every"
-                        :disabled="savingForEvery !== null"
-                        @click="saveForEveryCase(r)"
-                      >
-                        <span v-if="savingForEvery === r.text" class="spinner"></span>
-                        Save for every case
-                      </button>
-                    </template>
-                  </li>
-                </ul>
-                <p v-if="everyError" class="error-text" role="alert">{{ everyError }}</p>
-                <p class="kept-hint">To remove one, open “Saved for this case” in the Generate new correspondence box.</p>
-              </template>
+              <p class="ai-label">AI read</p>
+              <p>{{ m.analysisSummary }}</p>
             </div>
           </div>
 
-          <h3 class="msg-subject">{{ m.subject }}</h3>
-      <!-- Letters are light Markdown (bold headings, bullets); letterToHtml escapes first, so
-           inbound email text can never become markup. -->
-      <!-- our own letters (drafts, sent) highlight any blank the drafter left; the insurer's
-           text is shown exactly as received -->
-      <BlanksNotice
-        v-if="m.kind === 'Draft'"
-        :blanks="findBlanks(m.subject, m.body)"
-        what="new drafts"
-        class="draft-blanks"
-      />
-      <div
-        class="msg-body"
-        :class="{ clamped: isClamped(m) }"
-        v-html="letterToHtml(m.body, { highlightBlanks: m.kind !== 'Inbound' })"
-      ></div>
-      <button
-        v-if="m.kind !== 'Draft' && m.body.length > LONG_BODY"
-        class="btn btn-ghost btn-sm expand-toggle"
-        type="button"
-        @click="toggleExpand(m.id)"
-      >
-        {{ expandedIds.has(m.id) ? 'Collapse' : 'Read the full email' }}
-      </button>
+          <footer v-if="confirmDeleteId === m.id && !readOnly" class="msg-actions confirm-send" role="alertdialog" :aria-labelledby="`confirm-del-${m.id}`">
+            <p :id="`confirm-del-${m.id}`" class="confirm-q">
+              {{ deleteQuestion(m) }}
+              <span>It's removed from the case timeline{{ m.kind === 'Inbound' ? ', with the facts read from it' : '' }}. The removal is kept in the activity log.</span>
+            </p>
+            <div class="msg-buttons">
+              <button class="btn btn-sm" @click="confirmDeleteId = null">Keep it</button>
+              <button class="btn btn-danger btn-sm" :disabled="busyId === m.id" @click="onDelete(m)">
+                <Trash2 :size="14" /> Remove
+              </button>
+            </div>
+          </footer>
+          <footer v-else-if="m.kind === 'Draft' && confirmSendId === m.id && !readOnly" class="msg-actions confirm-send" role="alertdialog" :aria-labelledby="`confirm-${m.id}`">
+            <p :id="`confirm-${m.id}`" class="confirm-q">
+              Did you send this from your own mailbox?
+              <span>It moves to the docket as sent{{ detail.case.insurerName ? ` to ${detail.case.insurerName}` : '' }}. This can't be undone.</span>
+            </p>
+            <div class="msg-buttons">
+              <button class="btn btn-sm" @click="confirmSendId = null">Not yet</button>
+              <button class="btn btn-primary btn-sm" @click="onMarkSent(m)">
+                <Send :size="14" /> Yes, mark as sent
+              </button>
+            </div>
+          </footer>
+          <footer v-else-if="m.kind === 'Draft'" class="msg-actions">
+            <p class="legal-note">
+              Not legal advice — review and edit this draft before sending it yourself.
+            </p>
+            <div class="msg-buttons">
+              <button class="btn btn-sm" @click="copyMessage(m)">
+                <Check v-if="copiedId === m.id" :size="14" />
+                <Copy v-else :size="14" />
+                {{ copiedId === m.id ? 'Copied' : 'Copy' }}
+              </button>
+              <template v-if="!readOnly">
+                <!-- while this draft is being written again, discarding it or marking it sent waits:
+                     the rewrite is about to take its place -->
+                <button class="btn btn-ghost btn-sm" title="Discard draft" aria-label="Discard draft" :disabled="revisingId === m.id" @click="confirmDeleteId = m.id">
+                  <Trash2 :size="14" />
+                </button>
+                <button class="btn btn-primary btn-sm" :disabled="sendingId === m.id || revisingId === m.id" @click="confirmSendId = m.id">
+                  <span v-if="sendingId === m.id" class="spinner"></span>
+                  <Send v-else :size="14" />
+                  Mark as sent
+                </button>
+              </template>
+            </div>
+          </footer>
+          <footer v-else-if="m.kind === 'Sent'" class="msg-actions">
+            <div></div>
+            <div class="msg-buttons">
+              <button class="btn btn-sm" @click="copyMessage(m)">
+                <Check v-if="copiedId === m.id" :size="14" />
+                <Copy v-else :size="14" />
+                {{ copiedId === m.id ? 'Copied' : 'Copy' }}
+              </button>
+              <template v-if="!readOnly">
+                <button
+                  v-if="m.tone === null"
+                  class="btn btn-ghost btn-sm"
+                  :disabled="busyId === m.id"
+                  title="This was received from the insurer, not sent by the shop"
+                  @click="onRefile(m, 'Inbound')"
+                >
+                  <ArrowDownLeft :size="14" /> File as received
+                </button>
+                <button class="btn btn-ghost btn-sm" title="Remove from the record" aria-label="Remove from the record" @click="confirmDeleteId = m.id">
+                  <Trash2 :size="14" />
+                </button>
+              </template>
+            </div>
+          </footer>
+          <footer v-else-if="m.kind === 'Inbound' && !readOnly" class="msg-actions">
+            <div></div>
+            <div class="msg-buttons">
+              <button
+                class="btn btn-ghost btn-sm"
+                :disabled="busyId === m.id"
+                title="Your shop sent this letter — it isn't from the insurer"
+                @click="onRefile(m, 'Sent')"
+              >
+                <ArrowUpRight :size="14" /> We sent this
+              </button>
+              <button class="btn btn-ghost btn-sm" title="Remove from the record" aria-label="Remove from the record" @click="confirmDeleteId = m.id">
+                <Trash2 :size="14" />
+              </button>
+            </div>
+          </footer>
+            </div>
+        </article>
 
-      <!-- read the letter, then say what it got wrong or left out: the assistant writes it again -->
-      <DraftFeedback
-        v-if="m.kind === 'Draft' && canRevise"
-        :id="m.id"
-        :busy="revisingId === m.id"
-        :blocked="draftingVisible && revisingId !== m.id"
-        :error="reviseError?.id === m.id ? reviseError.text : null"
-        :documents="detail.documents"
-        :case-id="detail.case.id"
-        @submit="(text, ids) => onRevise(m, text, ids)"
-        @uploaded="emit('refresh')"
-      />
-
-      <!-- "Why this draft" removed per owner feedback — the rationale stays internal;
-           only inbound emails keep their AI read (tactic + suggested next step). -->
-      <div v-if="m.analysisSummary && m.kind === 'Inbound'" class="ai-read">
-        <Sparkles :size="14" class="ai-icon" />
-        <div>
-          <p class="ai-label">AI read</p>
-          <p>{{ m.analysisSummary }}</p>
+        <template v-if="last && isOpen(threadId)">
+          <!-- the letter being written in reply to this email shows here, under it -->
+          <template v-if="draftingIn === threadId">
+            <div v-if="draftingVisible" class="entry you latest reply">
+          <span class="node writing"><Sparkles :size="13" /></span>
+          <div class="ehead static"><span class="dir draft-dir">✦ AI draft</span></div>
+          <div class="card msg draft drafting-skeleton">
+            <p class="drafting-note">
+              <span class="spinner"></span>
+              {{ revisingId ? 'Writing the letter again with your changes…' : 'Writing your reply…' }}
+            </p>
+            <!-- eslint-disable-next-line vue/no-v-html -- letterToHtml escapes the text first -->
+            <div v-if="draftPreview" class="drafting-text" v-html="letterToHtml(draftPreview)"></div>
+            <template v-else>
+              <div class="shimmer-line" style="width: 92%"></div>
+              <div class="shimmer-line" style="width: 78%"></div>
+              <div class="shimmer-line" style="width: 85%"></div>
+            </template>
+          </div>
         </div>
-      </div>
-
-      <footer v-if="confirmDeleteId === m.id && !readOnly" class="msg-actions confirm-send" role="alertdialog" :aria-labelledby="`confirm-del-${m.id}`">
-        <p :id="`confirm-del-${m.id}`" class="confirm-q">
-          {{ deleteQuestion(m) }}
-          <span>It's removed from the case timeline{{ m.kind === 'Inbound' ? ', with the facts read from it' : '' }}. The removal is kept in the activity log.</span>
-        </p>
-        <div class="msg-buttons">
-          <button class="btn btn-sm" @click="confirmDeleteId = null">Keep it</button>
-          <button class="btn btn-danger btn-sm" :disabled="busyId === m.id" @click="onDelete(m)">
-            <Trash2 :size="14" /> Remove
-          </button>
-        </div>
-      </footer>
-      <footer v-else-if="m.kind === 'Draft' && confirmSendId === m.id && !readOnly" class="msg-actions confirm-send" role="alertdialog" :aria-labelledby="`confirm-${m.id}`">
-        <p :id="`confirm-${m.id}`" class="confirm-q">
-          Did you send this from your own mailbox?
-          <span>It moves to the docket as sent{{ detail.case.insurerName ? ` to ${detail.case.insurerName}` : '' }}. This can't be undone.</span>
-        </p>
-        <div class="msg-buttons">
-          <button class="btn btn-sm" @click="confirmSendId = null">Not yet</button>
-          <button class="btn btn-primary btn-sm" @click="onMarkSent(m)">
-            <Send :size="14" /> Yes, mark as sent
-          </button>
-        </div>
-      </footer>
-      <footer v-else-if="m.kind === 'Draft'" class="msg-actions">
-        <p class="legal-note">
-          Not legal advice — review and edit this draft before sending it yourself.
-        </p>
-        <div class="msg-buttons">
-          <button class="btn btn-sm" @click="copyMessage(m)">
-            <Check v-if="copiedId === m.id" :size="14" />
-            <Copy v-else :size="14" />
-            {{ copiedId === m.id ? 'Copied' : 'Copy' }}
-          </button>
-          <template v-if="!readOnly">
-            <!-- while this draft is being written again, discarding it or marking it sent waits:
-                 the rewrite is about to take its place -->
-            <button class="btn btn-ghost btn-sm" title="Discard draft" aria-label="Discard draft" :disabled="revisingId === m.id" @click="confirmDeleteId = m.id">
-              <Trash2 :size="14" />
-            </button>
-            <button class="btn btn-primary btn-sm" :disabled="sendingId === m.id || revisingId === m.id" @click="confirmSendId = m.id">
-              <span v-if="sendingId === m.id" class="spinner"></span>
-              <Send v-else :size="14" />
-              Mark as sent
-            </button>
           </template>
-        </div>
-      </footer>
-      <footer v-else-if="m.kind === 'Sent'" class="msg-actions">
-        <div></div>
-        <div class="msg-buttons">
-          <button class="btn btn-sm" @click="copyMessage(m)">
-            <Check v-if="copiedId === m.id" :size="14" />
-            <Copy v-else :size="14" />
-            {{ copiedId === m.id ? 'Copied' : 'Copy' }}
-          </button>
-          <template v-if="!readOnly">
-            <button
-              v-if="m.tone === null"
-              class="btn btn-ghost btn-sm"
-              :disabled="busyId === m.id"
-              title="This was received from the insurer, not sent by the shop"
-              @click="onRefile(m, 'Inbound')"
-            >
-              <ArrowDownLeft :size="14" /> File as received
-            </button>
-            <button class="btn btn-ghost btn-sm" title="Remove from the record" aria-label="Remove from the record" @click="confirmDeleteId = m.id">
-              <Trash2 :size="14" />
-            </button>
-          </template>
-        </div>
-      </footer>
-      <footer v-else-if="m.kind === 'Inbound' && !readOnly" class="msg-actions">
-        <div></div>
-        <div class="msg-buttons">
-          <button
-            class="btn btn-ghost btn-sm"
-            :disabled="busyId === m.id"
-            title="Your shop sent this letter — it isn't from the insurer"
-            @click="onRefile(m, 'Sent')"
+          <div v-if="composer && composer.replyTo === threadId" class="entry you reply composer-entry">
+            <span class="node"><PenLine :size="13" /></span>
+            <DraftPanel
+              :key="threadId"
+              class="composer"
+              :detail="detail"
+              :reply-to="threadId"
+              :preset-voice="composer.voice ?? undefined"
+              closable
+              @refresh="emit('refresh')"
+              @counsel="emit('counsel')"
+              @drafting="composerDrafting = $event"
+              @written="composer = null"
+              @close="composer = null"
+            />
+          </div>
+          <div
+            v-else-if="canWrite && threadOf(threadId)?.head.kind === 'Inbound' && !(intakeFor === threadId && draftingVisible)"
+            class="entry reply reply-bar"
           >
-            <ArrowUpRight :size="14" /> We sent this
-          </button>
-          <button class="btn btn-ghost btn-sm" title="Remove from the record" aria-label="Remove from the record" @click="confirmDeleteId = m.id">
-            <Trash2 :size="14" />
-          </button>
-        </div>
-      </footer>
-        </div>
-      </article>
+            <span class="node small" aria-hidden="true"><Reply :size="12" /></span>
+            <span class="reply-bar-label">Reply to this email:</span>
+            <button type="button" class="btn btn-sm" @click="openComposer(threadId, 'Shop')">
+              <PenLine :size="13" /> Shop letter
+            </button>
+            <button type="button" class="btn btn-sm" @click="openComposer(threadId, 'Customer')">
+              <PenLine :size="13" /> Customer letter
+            </button>
+          </div>
+        </template>
+      </template>
     </div>
   </div>
 </template>
@@ -1245,12 +1505,241 @@ function fromLine(m: NegMessage): string {
 .node.writing {
   animation: pulse 1.4s infinite;
 }
-.ehead {
+.ehead.static {
   display: flex;
   align-items: baseline;
   gap: 12px;
   flex-wrap: wrap;
   margin: 5px 0 8px;
+}
+/* the row: one line per email / letter, opened with a click */
+button.ehead {
+  appearance: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+button.ehead:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+button.ehead:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.entry.open > button.ehead {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  border-bottom-color: var(--border-soft);
+}
+.entry.open > .msg {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  border-top: 0;
+}
+.chev {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--text-faint);
+  transition: transform 0.15s;
+}
+.entry.open > button.ehead .chev {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chev {
+    transition: none;
+  }
+}
+.ehead-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.ehead-top {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ehead-subject {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.ehead-summary {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.ehead-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 45%;
+}
+@media (max-width: 640px) {
+  button.ehead {
+    flex-wrap: wrap;
+  }
+  .ehead-pills {
+    max-width: none;
+    justify-content: flex-start;
+    flex-basis: 100%;
+    padding-left: 25px;
+  }
+}
+/* letters written in reply to an email sit under it */
+.entry.reply {
+  margin-left: 26px;
+  margin-top: -12px;
+}
+.entry.reply .node {
+  left: -68px;
+  width: 26px;
+  height: 26px;
+  top: 6px;
+  font-size: 11.5px;
+}
+.entry.reply::before {
+  content: '';
+  position: absolute;
+  left: -16px;
+  top: -10px;
+  width: 12px;
+  height: 28px;
+  border-left: 2px solid var(--border);
+  border-bottom: 2px solid var(--border);
+  border-bottom-left-radius: 8px;
+}
+.node.small {
+  color: var(--text-faint);
+}
+@media (max-width: 640px) {
+  .entry.reply {
+    margin-left: 12px;
+  }
+  .entry.reply .node {
+    left: -54px;
+  }
+  .entry.reply::before {
+    left: -10px;
+    width: 8px;
+  }
+  button.ehead {
+    padding: 10px 12px;
+  }
+}
+.reply-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0;
+}
+.reply-bar-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+.composer-entry .composer {
+  margin: 0;
+}
+.docket-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tools-gap {
+  flex: 1;
+}
+/* the reply picked while adding the email */
+.reply-pick {
+  border: 0;
+  margin: 0 0 14px;
+  padding: 0;
+  min-width: 0;
+}
+.reply-pick legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.reply-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 640px) {
+  .reply-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.reply-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.reply-option.selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.reply-option input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+.reply-option span {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.reply-option small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.reply-pick .authz {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12.5px;
+}
+.reply-pick .authz input {
+  margin-top: 2px;
 }
 .dir {
   font-size: 11px;
