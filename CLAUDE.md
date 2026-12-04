@@ -351,6 +351,14 @@ tested in the API's eval harness, not here.
 
 ## Workflow
 
+**GitHub Actions minutes are limited (the org hit 90% of its monthly minutes on 2026-12-04).**
+Batch deploys: keep finished work on its branch and merge to `main` once or twice a day, several
+branches together, unless it is an urgent fix for something broken live. Don't push a branch over
+and over to "see if CI passes"; push when the work is done. Workflow rules that save minutes
+(2026-12-04): every workflow has a concurrency group, so a newer push cancels an older run's tests
+(a deploy that has started is never cancelled); a push that changes only root `*.md` files,
+`docs/**` or `.github/**` starts no deploy (use "Run workflow" when a workflow change must deploy).
+
 - Branch off `main`: `feat/…`, `fix/…`, `chore/…`, `docs/…`. `npm test` and `npm run build` pass before any push.
 - Nothing is pushed to `main` or deployed (and the `dev` gate is never approved) without the owner's
   explicit "deploy" for that change. Pushing `main` starts a deploy.

@@ -7,6 +7,12 @@ name: Deploy Web
 on:
   push:
     branches: [main]
+    paths-ignore:
+      # Docs and workflow-only changes don't change what runs in production, so they don't
+      # start a deploy. Use "Run workflow" if needed.
+      - '*.md'
+      - 'docs/**'
+      - '.github/**'
   workflow_dispatch:
 
 jobs:
@@ -14,6 +20,10 @@ jobs:
   # failing test or a broken build (type errors, template errors) blocks the deploy.
   test:
     runs-on: ubuntu-latest
+    # A newer push to main cancels this check on an older one (the newer commit contains it).
+    concurrency:
+      group: deploy-negotiator-gate
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,6 +40,10 @@ jobs:
     needs: test                  # only deploy if the build passes
     runs-on: ubuntu-latest
     environment: dev             # manual approval gate (configure reviewers in repo settings)
+    # Never cancel a deploy that has started uploading; a newer run's deploy waits for it.
+    concurrency:
+      group: deploy-negotiator-production
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
