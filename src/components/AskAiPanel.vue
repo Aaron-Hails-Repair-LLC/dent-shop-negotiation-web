@@ -141,7 +141,8 @@ const SUGGESTIONS = [
       <h2 id="ask-title"><Sparkles :size="16" aria-hidden="true" /> Ask AI</h2>
       <p class="ask-lead">
         Ask about this case in your own words, and attach the case's files for it to read. It answers from what's on
-        the case and cites only attorney-reviewed citations. It's advice for you; nothing here is sent to anyone.
+        the case and cites only attorney-reviewed citations. Nothing here is sent to anyone. DSM Negotiator is software, not
+        a law firm: its answers are general information, not legal advice for your claim.
       </p>
     </header>
 

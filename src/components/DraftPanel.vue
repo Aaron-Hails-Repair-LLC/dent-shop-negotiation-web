@@ -426,7 +426,8 @@ function answer(answers: DraftAnswer[]) {
       </button>
 
       <p class="faint disclaimer">
-        Drafts are not legal advice. You review, edit, and send all correspondence yourself.
+        DSM Negotiator is software, not a law firm, and drafts are not legal advice. You review, edit, and send all
+        correspondence yourself. For advice on a particular claim, talk to a lawyer licensed in your state.
       </p>
     </template>
   </section>
