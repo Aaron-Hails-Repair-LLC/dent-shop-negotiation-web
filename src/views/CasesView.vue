@@ -32,6 +32,14 @@ const showRates = ref(false)
  *  managers and admins see it (auth.canSeeUsage); a failed read simply hides it (the API's
  *  429 is the real gate). Deleting and restoring cases is auth.canDeleteCases. */
 const usage = ref<AiUsageSummary | null>(null)
+/** Today first: the daily allowance is the one a busy day runs out of, and the month alone
+ *  read "32% used" while drafting was paused for the day (owner 2026-12-04). */
+function usageWindows(u: AiUsageSummary) {
+  return [
+    { label: 'AI usage today', window: u.today, resets: dailyResetLabel(u.today.resetsAt) ?? 'tomorrow' },
+    { label: 'AI usage this month', window: u.month, resets: resetsOn(u.month.resetsAt) },
+  ]
+}
 
 // ---- list tools: search, filters, sort. Closed cases are hidden by default — "Closed" is the
 // archive, so nothing else is needed to tidy the list. Choices stick per browser. ----
@@ -246,16 +254,19 @@ onMounted(async () => {
     <p class="restore-note" role="status" aria-live="polite">{{ restoreNote ?? '' }}</p>
 
     <div v-if="usage && auth.canSeeUsage" class="usage card" :class="{ over: usage.month.exceeded || usage.today.exceeded }" data-tour="ai-usage">
-      <div class="usage-row">
-        <span class="usage-label">AI usage this month</span>
-        <span class="usage-figures mono">
-          {{ usage.month.percentUsed }}% <span class="muted">of allowance</span>
-          · {{ usage.month.calls }} {{ usage.month.calls === 1 ? 'request' : 'requests' }}
-          <span class="muted">· resets {{ resetsOn(usage.month.resetsAt) }}</span>
-        </span>
-      </div>
-      <div class="usage-bar" role="progressbar" :aria-valuenow="usage.month.percentUsed" aria-valuemin="0" aria-valuemax="100">
-        <span :style="{ width: `${Math.max(usage.month.percentUsed, usage.month.calls ? 1 : 0)}%` }"></span>
+      <div v-for="w in usageWindows(usage)" :key="w.label" class="usage-window">
+        <div class="usage-row">
+          <span class="usage-label">{{ w.label }}</span>
+          <span class="usage-figures mono">
+            {{ w.window.percentUsed }}% <span class="muted">of allowance</span>
+            · {{ w.window.calls }} {{ w.window.calls === 1 ? 'request' : 'requests' }}
+            <span class="muted">· resets {{ w.resets }}</span>
+          </span>
+        </div>
+        <div class="usage-bar" :class="{ full: w.window.exceeded }" role="progressbar" :aria-label="w.label"
+          :aria-valuenow="w.window.percentUsed" aria-valuemin="0" aria-valuemax="100">
+          <span :style="{ width: `${Math.max(w.window.percentUsed, w.window.calls ? 1 : 0)}%` }"></span>
+        </div>
       </div>
       <p v-if="usage.today.exceeded" class="usage-note">
         Today's allowance is used up — drafting resumes {{ dailyResetLabel(usage.today.resetsAt) ?? 'when the day resets' }}.
@@ -266,9 +277,8 @@ onMounted(async () => {
       <p class="usage-explain">
         Your plan includes a fair-use AI allowance for each day and each month. Reading an
         email or drafting a letter counts against it — a long letter counts for more than a
-        quick read. Nothing is added to your bill. Today: {{ usage.today.percentUsed }}% of
-        the daily allowance used. If you reach a limit, AI drafting pauses until it resets;
-        everything else keeps working.
+        quick read. Nothing is added to your bill. If you reach a limit, AI drafting pauses
+        until it resets; everything else keeps working.
         <a :href="`${CRM_URL}/terms`" target="_blank" rel="noopener">Fair-use terms</a>
         · <a :href="`${CRM_URL}/privacy`" target="_blank" rel="noopener">Privacy</a>
       </p>
@@ -594,7 +604,10 @@ onMounted(async () => {
   background: var(--accent);
   border-radius: 2px;
 }
-.usage.over .usage-bar span {
+.usage-window + .usage-window {
+  margin-top: 10px;
+}
+.usage-bar.full span {
   background: var(--amber);
 }
 .usage-explain {
