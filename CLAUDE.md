@@ -180,6 +180,13 @@ tours, `@sentry/vue` (lazy). `@/` aliases `src/`. No markdown or UI library.
    above the rows opens one that answers no email in particular (it keeps the picker). Adding an email asks
    **Then write a reply**: Shop letter (default) / Customer letter (authorization tick required) / Not yet;
    the letter being written shows under its email.
+   **PDF letters + several files at once** (owner 2026-12-07: an insurer mailed its letters as PDF attachments, "it
+   doesn't let me upload them", "upload multiple files … to draft a response that takes them all into consideration"):
+   the upload tab ("Upload .eml / PDF") takes several .eml and .pdf files (`multiple`); each goes in turn through
+   `intakeEml` or `intakePdf` (API `POST …/intake-pdf`, the PDF's text read like an email and the PDF kept with the
+   case's documents; a scan → 400 `pdf_no_text`), then ONE reply is written to the newest insurer letter of the batch
+   (`runIntakes`; the draft reads every letter on the case). Files that fail are named and stay picked; the others are
+   in. The sidebar's Uploads takes several files too. Needs the API's `intake-pdf` (deploy the API first).
 3. **Questions before drafting** — `DraftPanel.generate()` (the box under an email, or "Write a letter") first calls `POST …/drafts/questions`
    (at most 3; `DraftQuestions` renders them, every one skippable), then `POST …/drafts` with the
    answers. 400/402/403/429 from the questions call is shown as the refusal; any other failure

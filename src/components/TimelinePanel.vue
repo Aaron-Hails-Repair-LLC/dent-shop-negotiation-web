@@ -14,6 +14,7 @@ import {
   deleteMessage,
   extractPaste,
   intakeEml,
+  intakePdf,
   intakeMessage,
   markSent,
   saveStandingPreference,
@@ -33,7 +34,7 @@ import DraftFeedback from '@/components/DraftFeedback.vue'
 import DraftPanel from '@/components/DraftPanel.vue'
 import { findBlanks } from '@/utils/placeholders'
 import { readEmlPreview, type EmlPreview } from '@/utils/emlHeaders'
-import { looksLikeEmlName, tooLargeMessage } from '@/utils/uploads'
+import { looksLikeEmlName, looksLikePdfName, tooLargeMessage, type PickedFile } from '@/utils/uploads'
 import { useCaseReadOnly } from '@/utils/readOnly'
 
 const props = defineProps<{
@@ -301,6 +302,8 @@ function toLocalInput(iso: string, dateOnly = false): string {
 // the assistant asks up to 3 questions before it writes, so the reply has no [BLANKS].
 type IntakePhase = 'idle' | 'saving' | 'analyzing' | 'checking' | 'questions' | 'drafting' | 'done'
 const intakePhase = ref<IntakePhase>('idle')
+/** Several files uploaded at once: which one is being saved (null for one email). */
+const batchOf = ref<{ at: number; of: number } | null>(null)
 const PHASE_ORDER: Record<IntakePhase, number> = {
   idle: -1,
   saving: 0,
@@ -313,8 +316,8 @@ const PHASE_ORDER: Record<IntakePhase, number> = {
 const ALL_STEPS = computed(
   () =>
     [
-      { key: 'saving', label: 'Saving email' },
-      { key: 'analyzing', label: 'Analyzing tactics' },
+      { key: 'saving', label: batchOf.value ? `Saving file ${batchOf.value.at} of ${batchOf.value.of}` : 'Saving email' },
+      { key: 'analyzing', label: batchOf.value ? `Analyzing tactics (file ${batchOf.value.at} of ${batchOf.value.of})` : 'Analyzing tactics' },
       {
         key: 'drafting',
         label:
@@ -404,8 +407,18 @@ async function autoDraftReply(inbound: NegMessage, voice: DraftVoice) {
   emit('refresh')
 }
 
+/** One intake: a label for errors ("Kemper letter.pdf") and the call that saves it. */
+type IntakeJob = { label: string; run: () => Promise<NegMessage> }
+
 async function runIntake(intake: () => Promise<NegMessage>): Promise<boolean> {
-  if (readOnly.value) return false
+  return (await runIntakes([{ label: '', run: intake }])).length === 0
+}
+
+/** Saves each job in turn (owner 2026-12-07: "upload multiple files … to draft a response that
+ *  takes them all into consideration"), then writes ONE reply, to the newest insurer letter of
+ *  the batch — the draft reads every letter on the case. Returns the labels that failed. */
+async function runIntakes(jobs: IntakeJob[]): Promise<string[]> {
+  if (readOnly.value || jobs.length === 0) return jobs.map((j) => j.label)
   intakeBusy.value = true
   intakeError.value = null
   draftFailNote.value = null
@@ -418,35 +431,67 @@ async function runIntake(intake: () => Promise<NegMessage>): Promise<boolean> {
   // stranded at the (new) bottom of the page.
   await nextTick()
   intakeCard.value?.scrollIntoView({ block: 'start' })
-  // Save + analysis are one server call; flip the label once the save has surely landed
-  // so the stepper narrates what the server is actually doing.
-  const analyzeTimer = setTimeout(() => {
-    if (intakePhase.value === 'saving' && !inSent.value) intakePhase.value = 'analyzing'
-  }, 900)
+  const failed: string[] = []
+  const errors: string[] = []
+  const inbound: NegMessage[] = []
+  let ownLetter = false
   try {
-    const saved = await intake()
-    emit('refresh') // the email appears (highlighted, on top) while the draft is written
+    for (let i = 0; i < jobs.length; i++) {
+      batchOf.value = jobs.length > 1 ? { at: i + 1, of: jobs.length } : null
+      intakePhase.value = 'saving'
+      // Save + analysis are one server call; flip the label once the save has surely landed
+      // so the stepper narrates what the server is actually doing.
+      const analyzeTimer = setTimeout(() => {
+        if (intakePhase.value === 'saving' && !inSent.value) intakePhase.value = 'analyzing'
+      }, 900)
+      try {
+        const saved = await jobs[i].run()
+        if (saved.kind === 'Inbound') inbound.push(saved)
+        else if (!inSent.value) ownLetter = true
+      } catch (e) {
+        const why = e instanceof ApiError ? e.message : 'Intake failed.'
+        failed.push(jobs[i].label)
+        errors.push(jobs[i].label ? `${jobs[i].label}: ${why}` : why)
+      } finally {
+        clearTimeout(analyzeTimer)
+      }
+    }
+    batchOf.value = null
+    if (failed.length === jobs.length) {
+      intakeError.value = errors.join(' ')
+      intakePhase.value = 'idle'
+      return failed
+    }
+    emit('refresh') // the emails appear (highlighted, on top) while the draft is written
     // Only mail FROM the insurer gets a reply drafted. The shop's own letter — logged on
     // purpose, or recognized by the server from the shop's address — just joins the record.
-    if (saved.kind === 'Inbound') {
-      if (inReply.value !== 'none') await autoDraftReply(saved, inReply.value)
-    } else if (!inSent.value)
+    if (inbound.length && inReply.value !== 'none') {
+      const newest = inbound.reduce((a, b) => (time(b) >= time(a) ? b : a))
+      await autoDraftReply(newest, inReply.value)
+    } else if (ownLetter && !inbound.length)
       loggedAsSentNote.value =
         'That email came from your own address, so it was logged as a letter your shop sent. Wrong? Use “File as received” on it.'
+    if (failed.length) {
+      // Some files went in: keep the form open on the ones that didn't.
+      intakeError.value = `Not added: ${errors.join(' ')}`
+      intakePhase.value = 'idle'
+      return failed
+    }
     intakePhase.value = 'done'
     setTimeout(() => {
       intakePhase.value = 'idle'
       showIntake.value = false
     }, 1200)
-    return true
-  } catch (e) {
-    intakeError.value = e instanceof ApiError ? e.message : 'Intake failed.'
-    intakePhase.value = 'idle'
-    return false
+    return failed
   } finally {
-    clearTimeout(analyzeTimer)
+    batchOf.value = null
     intakeBusy.value = false
   }
+}
+
+function time(m: NegMessage): number {
+  const t = Date.parse(m.occurredAt ?? '')
+  return Number.isNaN(t) ? 0 : t
 }
 
 async function submitPaste() {
@@ -474,50 +519,71 @@ async function submitPaste() {
   }
 }
 
-/* Preview what the chosen .eml is before it's uploaded and drafted against. */
+/* Preview what the chosen files are before they're uploaded and drafted against. Emails
+   (.eml) and letters that came as PDFs, several at once (owner 2026-12-07). */
 const emlPreview = ref<EmlPreview | null>(null)
 const emlPreviewNote = ref<string | null>(null)
-/** The upload button stays off until the picked file is an email (NEG-5 client side). */
-const emlReady = ref(false)
+/** The files picked, each with what it is; the upload button stays off until every one is usable. */
+const pickedFiles = ref<PickedFile[]>([])
+const emlReady = computed(() => pickedFiles.value.length > 0 && pickedFiles.value.every((f) => f.kind !== 'bad'))
 async function onEmlChosen() {
   emlPreview.value = null
   emlPreviewNote.value = null
   intakeError.value = null
-  emlReady.value = false
-  const file = emlInput.value?.files?.[0]
-  if (!file) return
+  pickedFiles.value = []
+  const files = Array.from(emlInput.value?.files ?? [])
+  if (!files.length) return
+  const picked: PickedFile[] = []
+  for (const file of files) picked.push(await pickFile(file))
+  pickedFiles.value = picked
+  if (picked.length === 1 && picked[0].preview) emlPreview.value = picked[0].preview
+  const bad = picked.filter((f) => f.kind === 'bad')
+  if (bad.length) emlPreviewNote.value = bad.map((f) => (picked.length > 1 ? `${f.file.name}: ${f.note}` : f.note)).join(' ')
+}
+
+async function pickFile(file: File): Promise<PickedFile> {
   const big = tooLargeMessage(file)
-  if (big) {
-    emlPreviewNote.value = big
-    return
-  }
+  if (big) return { file, kind: 'bad', note: big }
+  if (looksLikePdfName(file)) return { file, kind: 'pdf' }
   try {
     const p = await readEmlPreview(file)
-    if (!p.from && !p.subject) {
-      emlPreviewNote.value = looksLikeEmlName(file)
-        ? "This file doesn't read as an email — export the message from your mail client again (Gmail: ⋮ → Download message)."
-        : "This isn't an email file (.eml). In Gmail open the message → ⋮ → Download message, then upload that file."
-    } else {
-      emlPreview.value = p
-      emlReady.value = true
-    }
+    if (!p.from && !p.subject)
+      return {
+        file,
+        kind: 'bad',
+        note: looksLikeEmlName(file)
+          ? "This file doesn't read as an email — export the message from your mail client again (Gmail: ⋮ → Download message)."
+          : 'This isn’t an email (.eml) or a PDF letter. In Gmail open the message → ⋮ → Download message, or save the attached letter as a PDF.',
+      }
+    return { file, kind: 'eml', preview: p }
   } catch {
-    emlPreviewNote.value = "Couldn't read that file — pick the .eml again."
+    return { file, kind: 'bad', note: "Couldn't read that file — pick it again." }
   }
 }
 
 async function submitEml() {
-  const file = emlInput.value?.files?.[0]
-  if (!file) {
-    intakeError.value = 'Choose a .eml file first.'
+  if (!pickedFiles.value.length) {
+    intakeError.value = 'Choose an .eml or PDF file first.'
     return
   }
   if (!emlReady.value) return
-  const ok = await runIntake(() => intakeEml(shopId.value, caseId.value, file, inSent.value ? 'Sent' : undefined))
-  if (ok && emlInput.value) {
+  const kind = inSent.value ? ('Sent' as const) : undefined
+  const jobs = pickedFiles.value.map((f) => ({
+    label: pickedFiles.value.length > 1 ? f.file.name : '',
+    run: () =>
+      f.kind === 'pdf'
+        ? intakePdf(shopId.value, caseId.value, f.file, kind)
+        : intakeEml(shopId.value, caseId.value, f.file, kind),
+  }))
+  const failed = await runIntakes(jobs)
+  if (failed.length === 0 && emlInput.value) {
     emlInput.value.value = ''
     emlPreview.value = null
-    emlReady.value = false
+    pickedFiles.value = []
+  } else if (failed.length < jobs.length) {
+    // Keep only the files that didn't go in, so "Upload" again doesn't add the others twice.
+    pickedFiles.value = pickedFiles.value.filter((f) => failed.includes(f.file.name))
+    if (emlInput.value) emlInput.value.value = ''
   }
 }
 
@@ -787,7 +853,7 @@ function fromLine(m: NegMessage): string {
             Paste email
           </button>
           <button :class="{ active: intakeTab === 'eml' }" @click="intakeTab = 'eml'">
-            Upload .eml
+            Upload .eml / PDF
           </button>
         </div>
         <label class="sent-toggle">
@@ -891,9 +957,24 @@ function fromLine(m: NegMessage): string {
 
         <form v-else @submit.prevent="submitEml">
           <label class="field">
-            <span>.eml file (max 25 MB)</span>
-            <input ref="emlInput" type="file" accept=".eml,message/rfc822" required @change="onEmlChosen" />
+            <span>Emails (.eml) or PDF letters — pick several at once (max 25 MB each)</span>
+            <input
+              ref="emlInput"
+              type="file"
+              accept=".eml,message/rfc822,.pdf,application/pdf"
+              multiple
+              required
+              @change="onEmlChosen"
+            />
           </label>
+          <ul v-if="pickedFiles.length > 1" class="picked-files" aria-label="The files you picked">
+            <li v-for="f in pickedFiles" :key="f.file.name + f.file.size">
+              {{ f.file.name }}
+              <span class="faint">
+                — {{ f.kind === 'pdf' ? 'PDF letter' : f.kind === 'eml' ? (f.preview?.subject ?? 'email') : 'can’t be added' }}
+              </span>
+            </li>
+          </ul>
           <dl v-if="emlPreview" class="eml-preview" aria-label="The email you picked">
             <div><dt>From</dt><dd>{{ emlPreview.from ?? '—' }}</dd></div>
             <div><dt>Subject</dt><dd>{{ emlPreview.subject ?? '—' }}</dd></div>
@@ -905,13 +986,19 @@ function fromLine(m: NegMessage): string {
           <p v-if="emlPreviewNote" class="warn-note">{{ emlPreviewNote }}</p>
           <p class="faint">
             Export the email from your mail client as .eml — sender, date, subject and body are read
-            automatically. Forwarded emails are unwrapped to the original.
+            automatically. Forwarded emails are unwrapped to the original. A letter the insurer attached
+            as a PDF can go in as it is: its text is read like an email (a scanned PDF with no text goes
+            under Uploads instead). With several files, one reply is written that answers them all.
           </p>
           <p v-if="intakeError" class="error-text">{{ intakeError }}</p>
           <div class="intake-actions">
             <button class="btn btn-ghost" type="button" @click="showIntake = false">Cancel</button>
             <button class="btn btn-primary" type="submit" :disabled="intakeBusy || !emlReady || replyBlocked">
-              {{ inSent ? 'Upload & log sent letter' : (submitLabel ?? '').replace('Add', 'Upload') }}
+              {{
+                inSent
+                  ? pickedFiles.length > 1 ? `Upload & log ${pickedFiles.length} sent letters` : 'Upload & log sent letter'
+                  : (submitLabel ?? '').replace('Add', pickedFiles.length > 1 ? `Upload ${pickedFiles.length} files` : 'Upload').replace('Upload email', 'Upload')
+              }}
             </button>
           </div>
         </form>
@@ -1924,6 +2011,12 @@ button.ehead:focus-visible {
 .msg-subject {
   font-size: 14.5px;
   margin-bottom: 8px;
+}
+.picked-files {
+  margin: 0 0 10px;
+  padding-left: 18px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 .eml-preview {
   margin: 0 0 10px;
