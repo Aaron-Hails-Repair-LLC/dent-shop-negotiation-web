@@ -113,6 +113,14 @@ tours, `@sentry/vue` (lazy). `@/` aliases `src/`. No markdown or UI library.
   the API's `Marketing:LeadOrigins` must list `https://ai.dentshopmanager.com` or the browser
   blocks it) and then opens the video at `data-redirect` whatever the answer, after 3 s at most.
   The page's CSP already allows that `connect-src`; never add inline script (`script-src 'self'`).
+  **"Call me now" (AI call-back, owner 2026-12-10):** `public/welcome-assets/callback-box.js` (loaded before the form script) asks
+  the separate call-back app (repo `dsm_lead_calls`) `GET /api/public/status`; only when it answers `callsOn: true`
+  does an UNTICKED box appear under the Phone field with the app's exact words (`consentText`, as text, never HTML;
+  wording pending lawyer review). Ticked ⇒ the phone is required and the form script also POSTs
+  `/api/public/call-requests` (with the words' `consentVersion`) and shows the app's answer for ~2 s before the video.
+  No form with a Phone field ⇒ no request at all. The file is copied byte for byte in both sites: keep them in step.
+  Its address is the `data-calls-url` on its script tag in `welcome.html` (`https://calls.dentshopmanager.com`, in the
+  CSP `connect-src` of `/` and `/welcome.html`). Tests: `src/callback-box.test.ts`.
   To update it: export the Webflow page (dent_shop_home `webflow-export/SPEC.md`), build it there
   as a temporary page, and redo those steps (keep the form script and fields). `/welcome` 301s to
   `/`; `welcome-0.js` sends a signed-in visitor to `/cases`. The SPA's `/` route (`welcome`) goes to
