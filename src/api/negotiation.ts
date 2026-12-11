@@ -124,6 +124,20 @@ export function intakeEml(
   return api.postForm<NegMessage>(`${base(shopId)}/cases/${caseId}/intake-eml`, form)
 }
 
+/** An insurer letter that came as a PDF: its text is read and logged like an email (analyzed when
+ *  received); the PDF is kept with the case's documents. A scan with no text → 400 `pdf_no_text`. */
+export function intakePdf(
+  shopId: string,
+  caseId: string,
+  file: File,
+  kind?: IntakeKind,
+): Promise<NegMessage> {
+  const form = new FormData()
+  form.append('file', file)
+  if (kind) form.append('kind', kind)
+  return api.postForm<NegMessage>(`${base(shopId)}/cases/${caseId}/intake-pdf`, form)
+}
+
 /** Remove a timeline entry (received email, sent letter or draft) — audited server-side. */
 export function deleteMessage(shopId: string, caseId: string, messageId: string): Promise<void> {
   return api.del(`${base(shopId)}/cases/${caseId}/messages/${messageId}`)

@@ -183,27 +183,37 @@ const docLabel = ref('')
 const docBusy = ref(false)
 const docError = ref<string | null>(null)
 
+/** Several files at once (owner 2026-12-07), uploaded one after another; the ones that fail stay named. */
 async function submitDocument() {
   if (readOnly.value) return
-  const file = fileInput.value?.files?.[0]
-  if (!file) {
+  const files = Array.from(fileInput.value?.files ?? [])
+  if (!files.length) {
     docError.value = 'Choose a file first.'
     return
   }
-  const big = tooLargeMessage(file)
-  if (big) {
-    docError.value = big
+  const big = files.map((f) => (tooLargeMessage(f) ? `${files.length > 1 ? f.name + ': ' : ''}${tooLargeMessage(f)}` : null)).filter(Boolean)
+  if (big.length) {
+    docError.value = big.join(' ')
     return
   }
   docBusy.value = true
   docError.value = null
+  const errors: string[] = []
   try {
-    await uploadDocument(shopId.value, caseId.value, file, docLabel.value.trim() || undefined)
-    docLabel.value = ''
-    if (fileInput.value) fileInput.value.value = ''
-    emit('refresh')
-  } catch (e) {
-    docError.value = e instanceof ApiError ? e.message : 'Upload failed.'
+    for (const file of files) {
+      try {
+        await uploadDocument(shopId.value, caseId.value, file, docLabel.value.trim() || undefined)
+      } catch (e) {
+        const why = e instanceof ApiError ? e.message : 'Upload failed.'
+        errors.push(files.length > 1 ? `${file.name}: ${why}` : why)
+      }
+    }
+    if (errors.length < files.length) {
+      docLabel.value = ''
+      if (fileInput.value) fileInput.value.value = ''
+      emit('refresh')
+    }
+    if (errors.length) docError.value = errors.join(' ')
   } finally {
     docBusy.value = false
   }
@@ -337,7 +347,7 @@ async function removeDocument(id: string) {
       <p v-if="readOnly && docError" class="error-text">{{ docError }}</p>
 
       <form v-if="!readOnly" class="doc-form" @submit.prevent="submitDocument">
-        <input ref="fileInput" type="file" @change="docError = null" />
+        <input ref="fileInput" type="file" multiple @change="docError = null" />
         <input v-model="docLabel" type="text" placeholder="Label (optional), e.g. Work order" />
         <p v-if="docError" class="error-text">{{ docError }}</p>
         <button class="btn btn-sm" type="submit" :disabled="docBusy">

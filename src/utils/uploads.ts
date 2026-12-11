@@ -15,3 +15,15 @@ export function tooLargeMessage(file: File): string | null {
 export function looksLikeEmlName(file: File): boolean {
   return /\.eml$/i.test(file.name) || file.type === 'message/rfc822'
 }
+
+/** A PDF by name or type (an insurer's letter attached to an email — owner 2026-12-07). The
+ *  server checks the bytes and reads the text layer; a scan is refused there. */
+export function looksLikePdfName(file: File): boolean {
+  return /\.pdf$/i.test(file.name) || file.type === 'application/pdf'
+}
+
+/** A file picked for the Negotiation tab's upload: an email, a PDF letter, or one that can't go in. */
+export type PickedFile =
+  | { file: File; kind: 'eml'; preview: import('@/utils/emlHeaders').EmlPreview; note?: undefined }
+  | { file: File; kind: 'pdf'; preview?: undefined; note?: undefined }
+  | { file: File; kind: 'bad'; note: string; preview?: undefined }
