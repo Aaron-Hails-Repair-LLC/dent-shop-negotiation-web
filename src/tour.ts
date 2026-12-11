@@ -25,15 +25,18 @@ function shared(markSeen: () => void) {
     prevBtnText: '← Back',
     doneBtnText: 'Finish',
     onDestroyed: markSeen,
-    onPopoverRender: (popover: { footerButtons: HTMLElement }) => {
+    onPopoverRender: (popover: { footer: HTMLElement }) => {
       const btn = document.createElement('button')
       btn.innerText = "Don't show again"
+      btn.type = 'button'
       btn.className = 'driver-popover-btn-disable'
       btn.addEventListener('click', () => {
         markSeen()
         instance?.destroy()
       })
-      popover.footerButtons.prepend(btn)
+      // Its own row under the progress + Back/Next (tour.css): squeezed in beside them it
+      // wrapped and hid the "1 of 2".
+      popover.footer.append(btn)
     },
   }
   return {

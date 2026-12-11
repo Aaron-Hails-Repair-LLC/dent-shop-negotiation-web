@@ -82,18 +82,43 @@
   border-bottom-color: var(--panel);
 }
 
-/* the injected "Don't show again" button — quiet, left of the nav buttons */
-.driver-popover-btn-disable {
+/* Footer: "1 of 2" + Back/Next on one line, "Don't show again" on its own row below. */
+.driver-popover-footer {
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+.driver-popover-progress-text {
+  white-space: nowrap;
+}
+.driver-popover-navigation-btns {
+  flex-wrap: nowrap;
+}
+.driver-popover-navigation-btns button {
+  white-space: nowrap;
+}
+.driver-popover-navigation-btns button + button {
+  margin-left: 6px;
+}
+
+/* the injected "Don't show again" button — a quiet link on the footer's last row. The
+   selector beats the accent-button rule above (it used to turn this into a filled button). */
+.driver-popover .driver-popover-footer button.driver-popover-btn-disable {
+  order: 3;
+  flex-basis: 100%;
+  text-align: left;
   background: none;
   border: none;
-  color: var(--text-faint);
-  font-size: 11.5px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
   font-family: var(--font);
   text-decoration: underline;
+  text-underline-offset: 2px;
   cursor: pointer;
-  padding: 4px 6px;
-  margin-right: auto;
+  padding: 2px 0;
+  margin: 0;
+  width: auto;
 }
-.driver-popover-btn-disable:hover {
-  color: var(--text-muted);
+.driver-popover .driver-popover-footer button.driver-popover-btn-disable:hover {
+  color: var(--text);
 }
