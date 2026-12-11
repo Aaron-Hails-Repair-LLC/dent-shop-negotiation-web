@@ -32,6 +32,7 @@ import DateField from '@/components/DateField.vue'
 import DraftQuestions from '@/components/DraftQuestions.vue'
 import DraftFeedback from '@/components/DraftFeedback.vue'
 import DraftPanel from '@/components/DraftPanel.vue'
+import AttachFiles from '@/components/AttachFiles.vue'
 import { findBlanks } from '@/utils/placeholders'
 import { readEmlPreview, type EmlPreview } from '@/utils/emlHeaders'
 import { looksLikeEmlName, looksLikePdfName, tooLargeMessage, type PickedFile } from '@/utils/uploads'
@@ -212,6 +213,9 @@ const inSent = ref(false)
  *  letters belong in the paste / upload flow, not in a column of their own). */
 const inReply = ref<DraftVoice | 'none'>('Shop')
 const inCustomerOk = ref(false)
+/** Context for the reply and the files it should read (owner 2026-12-11: the manual upload never asked for either). */
+const inContext = ref('')
+const inFiles = ref<string[]>([])
 watch(inReply, (v) => {
   if (v !== 'Customer') inCustomerOk.value = false
 })
@@ -369,7 +373,8 @@ async function autoDraftReply(inbound: NegMessage, voice: DraftVoice) {
     voice,
     customerAuthorized: voice === 'Customer' && inCustomerOk.value,
     replyToMessageId: inbound.id,
-    instructions: null,
+    instructions: inContext.value.trim() || null,
+    ...(inFiles.value.length ? { documentIds: [...inFiles.value] } : {}),
   }
   intakePhase.value = 'checking'
   let questions: DraftQuestion[] = []
@@ -514,6 +519,8 @@ async function submitPaste() {
     inFromEmail.value = ''
     inOccurredAt.value = ''
     inClaimNumber.value = ''
+    inContext.value = ''
+    inFiles.value = []
     fieldsVisible.value = false
     extractNote.value = null
   }
@@ -885,6 +892,27 @@ function fromLine(m: NegMessage): string {
             <input v-model="inCustomerOk" type="checkbox" />
             <span>The customer authorized a letter in their name <em>(required)</em></span>
           </label>
+          <div v-if="inReply !== 'none'" class="reply-context">
+            <label class="field">
+              <span>Anything the reply should know? <small>(optional)</small></span>
+              <textarea
+                v-model="inContext"
+                v-autogrow
+                rows="2"
+                maxlength="20000"
+                placeholder="What happened on the phone, what you want, facts the email doesn’t show. e.g. “Adjuster agreed to $200/day storage by phone on 12/10.”"
+              />
+            </label>
+            <AttachFiles
+              id="intake-context-files"
+              v-model="inFiles"
+              :documents="detail.documents"
+              :case-id="caseId"
+              :disabled="intakeBusy"
+              @uploaded="emit('refresh')"
+            />
+            <p class="faint">Attach the signed DTP, photos, the estimate or anything else. The reply reads them.</p>
+          </div>
         </fieldset>
 
         <form v-if="intakeTab === 'paste'" @submit.prevent="submitPaste">
@@ -1765,6 +1793,11 @@ button.ehead:focus-visible {
   flex: 1;
 }
 /* the reply picked while adding the email */
+.reply-context {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
 .reply-pick {
   border: 0;
   margin: 0 0 14px;
