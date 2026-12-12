@@ -479,25 +479,30 @@ onMounted(async () => {
   margin-bottom: 12px;
 }
 .toolbar .search {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   flex: 1 1 240px;
   min-width: 200px;
-  color: var(--text-muted);
+  color: var(--text-faint);
+}
+.toolbar .search svg {
+  position: absolute;
+  left: 10px;
+  pointer-events: none;
 }
 .toolbar .search input {
   flex: 1;
   min-width: 0;
+  width: auto;
+  padding: 7px 10px 7px 30px;
+  font-size: 13px;
 }
 .toolbar select {
   width: auto;
   max-width: 240px;
-  padding: 7px 10px;
+  padding: 7px 30px 7px 10px;
   font-size: 13px;
-}
-.toolbar .search input {
-  width: auto;
 }
 .toolbar .sort {
   display: inline-flex;
